@@ -16,6 +16,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
   const [reportData, setReportData] = useState(null)
   const [isGenerating, setIsGenerating] = useState(false)
   const [isExportingPdf, setIsExportingPdf] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
 
   const getNomeMes = (mesIndex) => {
     const meses = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'];
@@ -169,7 +170,8 @@ export const MotoboyReports = ({ user, motoboys }) => {
         `;
     }
 
-    const conteudoPDF = `
+    const gerarConteudoPDF = () => {
+      const conteudoPDF = `
       <html>
         <head>
           <title>Folha de Ponto - ${reportData.motoboy.nome}</title>
@@ -290,6 +292,8 @@ export const MotoboyReports = ({ user, motoboys }) => {
         </body>
       </html>
     `;
+      return conteudoPDF
+    }
 
     const janela = window.open('', '_blank', 'width=800,height=600')
     if (!janela) {
@@ -298,7 +302,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
     }
 
     janela.document.open()
-    janela.document.write(conteudoPDF)
+    janela.document.write(gerarConteudoPDF())
     janela.document.close()
     janela.focus()
     janela.onload = () => {
@@ -319,6 +323,12 @@ export const MotoboyReports = ({ user, motoboys }) => {
     } finally {
       setIsExportingPdf(false)
     }
+  }
+
+  const handleOpenPreview = () => {
+    if (!reportData) return
+    setPreviewHtml(gerarConteudoPDF())
+    setPreviewOpen(true)
   }
 
   return (
