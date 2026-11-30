@@ -137,6 +137,97 @@ export const generateMotoboyPdf = async (reportData) => {
   URL.revokeObjectURL(url)
 }
 
+export const generateMotoboyPdfBlob = async (reportData) => {
+  const [year, month] = reportData.month.split('-')
+  const nomeMes = ['JANEIRO','FEVEREIRO','MARCO','ABRIL','MAIO','JUNHO','JULHO','AGOSTO','SETEMBRO','OUTUBRO','NOVEMBRO','DEZEMBRO'][parseInt(month) - 1]
+  const diasNoMes = new Date(year, month, 0).getDate()
+
+  const parseHorario = (texto) => {
+    if (!texto) return { semana: '', sabado: '', domingo: '' }
+    const padrao = { semana: '', sabado: '', domingo: '' }
+    const partes = String(texto).split('|').map(p => p.trim()).filter(Boolean)
+    partes.forEach((parte) => {
+      const lower = parte.toLowerCase()
+      if (lower.includes('segunda') || lower.includes('seg') || lower.includes('semana')) {
+        padrao.semana = parte.replace(/^(segunda a sexta|segundas? a sextas?|seg-sex|semana)\s*:\s*/i, '').trim()
+      } else if (lower.includes('sabado') || lower.includes('sab')) {
+        padrao.sabado = parte.replace(/^(sabado|sab)\s*:\s*/i, '').trim()
+      } else if (lower.includes('domingo') || lower.includes('dom')) {
+        padrao.domingo = parte.replace(/^(domingo|dom)\s*:\s*/i, '').trim()
+      } else if (!padrao.semana) {
+        padrao.semana = parte.trim()
+      }
+    })
+    return padrao
+  }
+
+  const horarios = parseHorario(reportData.motoboy.horario_trabalho)
+  const horarioResumo = horarios.semana ? `SEG-SEX: ${horarios.semana}` : 'NAO INFORMADO'
+
+  const rows = []
+  let totalHorasMes = 0
+  for (let i = 1; i <= diasNoMes; i++) {
+    const dayStr = `${year}-${month}-${String(i).padStart(2, '0')}`
+    const dayRecords = reportData.timeRecords.filter(t => t.registro_time && getLocalDateStr(t.registro_time) === dayStr)
+    const entradas = dayRecords.filter(t => t.tipo_registro === 'ENTRADA').sort((a, b) => new Date(a.registro_time) - new Date(b.registro_time))
+    const saidas = dayRecords.filter(t => t.tipo_registro === 'SAIDA').sort((a, b) => new Date(a.registro_time) - new Date(b.registro_time))
+    const special = dayRecords.find(r => ['FERIAS','ATESTADO','FOLGA','TROCA_DE_ESCALA','FOLGA_FERIADO','FALTA'].includes(r.tipo_registro))
+
+    let entradaTime = '-'
+    let saidaTime = '-'
+
+    if (special) {
+      const label = { FERIAS: 'FERIAS', ATESTADO: 'ATESTADO', FOLGA: 'FOLGA', TROCA_DE_ESCALA: 'TROCA DE ESCALA', FOLGA_FERIADO: 'FOLGA FERIADO', FALTA: 'FALTA' }[special.tipo_registro]
+      entradaTime = label
+      saidaTime = label
+    } else {
+      if (entradas.length > 0) entradaTime = new Date(entradas[0].registro_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      if (saidas.length > 0) saidaTime = new Date(saidas[saidas.length - 1].registro_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      if (entradaTime === '-' && saidaTime === '-') {
+        const dia = new Date(`${dayStr}T00:00:00`).getDay()
+        if (dia === 0 || dia === 6) { entradaTime = 'FOLGA'; saidaTime = 'FOLGA' }
+        else { entradaTime = 'FALTA'; saidaTime = 'FALTA' }
+      }
+    }
+
+    rows.push({ day: i, entrada: entradaTime, saida: saidaTime })
+  }
+
+  const doc = (
+    <Document>
+      <Page size="A4" style={styles.page}>
+        <Text style={styles.title}>FOLHA DE PONTO</Text>
+        <View style={styles.headerRow}>
+          <Text>MOTOBOY: {reportData.motoboy.nome}</Text>
+          <Text>MES: {nomeMes} {year}</Text>
+          <Text>HORARIO: {horarioResumo}</Text>
+        </View>
+        <View style={styles.table}>
+          <View style={[styles.tableRow, styles.tableHeader]}>
+            <Text style={[styles.cellBold, { width: '10%' }]}>DIA</Text>
+            <Text style={[styles.cellWide, { width: '45%' }]}>ENTRADA</Text>
+            <Text style={[styles.cellWide, { width: '45%' }]}>SAIDA</Text>
+          </View>
+          {rows.map((row) => (
+            <View key={row.day} style={styles.tableRow}>
+              <Text style={[styles.cellBold, { width: '10%' }]}>{row.day}</Text>
+              <Text style={[styles.cellWide, { width: '45%' }]}>{row.entrada}</Text>
+              <Text style={[styles.cellWide, { width: '45%' }]}>{row.saida}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={styles.signatureBox}>
+          <View style={styles.signatureLine} />
+          <Text style={styles.signatureText}>Assinatura</Text>
+        </View>
+      </Page>
+    </Document>
+  )
+
+  const blob = await pdf(doc).toBlob()
+  return URL.createObjectURL(blob)
+}
+
 export const generateGeneralReportPdf = async (generalData) => {
   const { motoboys, month, summaryByMotoboy } = generalData
   const [year, monthNum] = month.split('-')

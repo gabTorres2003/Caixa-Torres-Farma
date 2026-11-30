@@ -13,9 +13,13 @@ export const useMotoboys = (user, dataFiltro) => {
     if (!user?.store_id) return
     setIsPageLoading(true)
     try {
+      const [year, month] = String(dataFiltro).split('-')
+      const startOfMonth = `${year}-${String(month).padStart(2, '0')}-01`
+      const lastDay = new Date(year, month, 0).getDate()
+      const endOfMonth = `${year}-${String(month).padStart(2, '0')}-${lastDay}`
       const [motoboysData, timeData, routesData] = await Promise.all([
         SupabaseMotoboyRepository.getMotoboys(user.store_id),
-        SupabaseMotoboyRepository.getTimeTracking(user.store_id, dataFiltro, dataFiltro),
+        SupabaseMotoboyRepository.getTimeTracking(user.store_id, startOfMonth, endOfMonth),
         SupabaseMotoboyRepository.getRoutesByDate(user.store_id, dataFiltro)
       ])
       

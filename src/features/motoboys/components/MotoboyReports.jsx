@@ -1,10 +1,10 @@
 import React, { useState } from 'react'
 import { Card } from '../../../shared/components/cards/Card'
 import { Button } from '../../../shared/components/buttons/Button'
-import { FileBarChart, Printer, Download, FileText } from 'lucide-react'
+import { FileBarChart, Download, FileText } from 'lucide-react'
 import { SupabaseMotoboyRepository } from '../../../infrastructure/supabase/repositories/SupabaseMotoboyRepository'
 import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
-import { generateMotoboyPdf } from '../../../core/utils/pdfGenerator'
+import { generateMotoboyPdf, generateMotoboyPdfBlob } from '../../../core/utils/pdfGenerator'
 import { calculateDay, formatMinutesClock, getAttendanceStatusLabel, getLocalDateStr } from '../utils/attendance'
 
 export const MotoboyReports = ({ user, motoboys }) => {
@@ -17,6 +17,9 @@ export const MotoboyReports = ({ user, motoboys }) => {
   const [isGenerating, setIsGenerating] = useState(false)
   const [isExportingPdf, setIsExportingPdf] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewPdfUrl, setPreviewPdfUrl] = useState(null)
+  const [previewPdfLoading, setPreviewPdfLoading] = useState(false)
+  const [saldoTotalMes, setSaldoTotalMes] = useState(0)
   const [previewHtml, setPreviewHtml] = useState('')
 
   const getNomeMes = (mesIndex) => {
@@ -105,6 +108,27 @@ export const MotoboyReports = ({ user, motoboys }) => {
         metrics: { totalKm, totalRotas, noPrazo, atrasadas }
       })
 
+      // Saldo mensal (BH): soma dos saldos diários apurados (ignora dias sem apuracao).
+      const [yearSaldo, monthNum] = selectedMonth.split('-');
+      const lastDaySaldo = new Date(yearSaldo, monthNum, 0).getDate();
+      let saldoMes = 0;
+      for (let i = 1; i <= lastDaySaldo; i++) {
+        const dayString = `${yearSaldo}-${monthNum}-${String(i).padStart(2, '0')}`;
+        const recordsOfDay = myTime.filter(t => getLocalDateStr(t.registro_time) === dayString);
+        const holiday = holidayData.find((item) => item.data === dayString);
+        const holidayForMotoboy = holiday
+          ? { ...holiday, motoboyId: selectedMotoboy, works: holiday.works(selectedMotoboy) }
+          : null;
+        const dayData = calculateDay({
+          dateString: dayString,
+          records: recordsOfDay,
+          storedSchedule: targetMotoboy.horario_trabalho,
+          holiday: holidayForMotoboy
+        });
+        if (dayData.balance != null) saldoMes += dayData.balance;
+      }
+      setSaldoTotalMes(saldoMes);
+
     } catch (err) {
       alert("Erro ao gerar relatório: " + err.message)
     } finally {
@@ -112,12 +136,8 @@ export const MotoboyReports = ({ user, motoboys }) => {
     }
   }
 
-  const handlePrint = () => {
-    if (!reportData?.motoboy) {
-      alert('Carregue a folha de ponto antes de imprimir.')
-      return
-    }
-
+  const gerarConteudoPDF = () => {
+    if (!reportData) return ''
     const [year, month] = reportData.month.split('-');
     const nomeMesStr = getNomeMes(parseInt(month) - 1);
     const diasNoMes = new Date(year, month, 0).getDate();
@@ -125,7 +145,6 @@ export const MotoboyReports = ({ user, motoboys }) => {
 
     let rowsHtml = '';
     
-    // Geração de 31 linhas obrigatórias baseadas na imagem
     for (let i = 1; i <= 31; i++) {
         let entradaTime = '';
         let saidaTime = '';
@@ -137,7 +156,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
             const recordsOfDay = reportData.timeRecords.filter(t => getLocalDateStr(t.registro_time) === dayString);
             const holiday = holidayData.find((item) => item.data === dayString)
             const holidayForMotoboy = holiday
-              ? { ...holiday, motoboyId: selectedMotoboy, works: holiday.works(selectedMotoboy) }
+              ? { ...holiday, motoboyId: reportData.motoboy.id, works: holiday.works(reportData.motoboy.id) }
               : null
             const dayData = calculateDay({
               dateString: dayString,
@@ -171,8 +190,12 @@ export const MotoboyReports = ({ user, motoboys }) => {
         `;
     }
 
-    const gerarConteudoPDF = () => {
-      const conteudoPDF = `
+    const saldoHrs = saldoTotalMes >= 0 ? '+' : '-';
+    const saldoAbs = Math.abs(saldoTotalMes);
+    const saldoH = Math.floor(saldoAbs / 60);
+    const saldoM = saldoAbs % 60;
+
+    const conteudoPDF = `
       <html>
         <head>
           <title>Folha de Ponto - ${reportData.motoboy.nome}</title>
@@ -246,6 +269,14 @@ export const MotoboyReports = ({ user, motoboys }) => {
               font-weight: bold;
               text-transform: uppercase;
             }
+            .saldo-bh {
+              margin-top: 24px;
+              padding: 10px;
+              border: 1px solid #000;
+              background: #f8f9fa;
+              font-size: 13px;
+              text-align: center;
+            }
             @media print {
               html, body {
                 margin: 0 !important;
@@ -290,18 +321,26 @@ export const MotoboyReports = ({ user, motoboys }) => {
             <div class="signature-line"></div>
             <div class="signature-text">Assinatura</div>
           </div>
+
+          <div class="saldo-bh">
+            <strong>SALDO DE HORAS DO MÊS (BH):</strong> ${saldoHrs}${String(saldoH).padStart(2, '0')}:${String(saldoM).padStart(2, '0')}
+          </div>
         </body>
       </html>
     `;
-      return conteudoPDF
-    }
+    return conteudoPDF
+  }
 
+  const handleSaldoHoras = () => {
+    if (!reportData?.motoboy) {
+      alert('Carregue a folha de ponto antes de visualizar o saldo.')
+      return
+    }
     const janela = window.open('', '_blank', 'width=800,height=600')
     if (!janela) {
       alert('Não foi possível abrir a folha para impressão. Permita pop-ups para este site e tente novamente.')
       return
     }
-
     janela.document.open()
     janela.document.write(gerarConteudoPDF())
     janela.document.close()
@@ -314,7 +353,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
     }
   }
 
-  const handleExportPdf = async () => {
+  const handleExportPdfSaldoHoras = async () => {
     if (!reportData) return
     setIsExportingPdf(true)
     try {
@@ -326,10 +365,30 @@ export const MotoboyReports = ({ user, motoboys }) => {
     }
   }
 
-  const handleOpenPreview = () => {
+  const handleOpenPreview = async () => {
     if (!reportData) return
-    setPreviewHtml(gerarConteudoPDF())
-    setPreviewOpen(true)
+    setPreviewPdfLoading(true)
+    try {
+      const url = await generateMotoboyPdfBlob(reportData)
+      setPreviewPdfUrl(url)
+      setPreviewOpen(true)
+    } catch (err) {
+      alert('Erro ao gerar prévia do PDF: ' + err.message)
+    } finally {
+      setPreviewPdfLoading(false)
+    }
+  }
+
+  const handleExportPdfPrevia = async () => {
+    if (!reportData) return
+    setIsExportingPdf(true)
+    try {
+      await generateMotoboyPdf(reportData)
+    } catch (err) {
+      alert('Erro ao gerar PDF: ' + err.message)
+    } finally {
+      setIsExportingPdf(false)
+    }
   }
 
   return (
@@ -356,9 +415,16 @@ export const MotoboyReports = ({ user, motoboys }) => {
           <div style={{ marginTop: '24px', borderTop: '2px solid #e2e8f0', paddingTop: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--color-primary)' }}>Folha Pronta para Impressão</h3>
-              <Button onClick={handlePrint} icon={Printer} style={{ backgroundColor: '#16a34a', border: 'none' }}>Imprimir Folha A4</Button>
-              <Button onClick={handleOpenPreview} icon={FileText} style={{ backgroundColor: '#2563eb', border: 'none' }}>Prévia na tela</Button>
-              <Button onClick={handleExportPdf} isLoading={isExportingPdf} icon={Download} style={{ backgroundColor: '#7c3aed', border: 'none' }}>Exportar PDF</Button>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <Button onClick={handleSaldoHoras} icon={FileBarChart} style={{ backgroundColor: '#16a34a', border: 'none' }}>Saldo de Horas</Button>
+                  <Button onClick={handleExportPdfSaldoHoras} isLoading={isExportingPdf} icon={Download} style={{ backgroundColor: '#7c3aed', border: 'none', fontSize: '0.8rem', padding: '6px 10px' }}>Exportar PDF</Button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <Button onClick={handleOpenPreview} isLoading={previewPdfLoading} icon={FileText} style={{ backgroundColor: '#2563eb', border: 'none' }}>Prévia na tela</Button>
+                  <Button onClick={handleExportPdfPrevia} isLoading={isExportingPdf} icon={Download} style={{ backgroundColor: '#7c3aed', border: 'none', fontSize: '0.8rem', padding: '6px 10px' }}>Exportar PDF</Button>
+                </div>
+              </div>
             </div>
             <div style={{ padding: '16px', backgroundColor: '#f0fdf4', borderRadius: '8px', border: '1px solid #86efac', color: '#166534', fontSize: '0.9rem' }}>
               O sistema mesclou o modelo fotográfico com as informações digitais. Se o motoboy tiver pontos registrados pelo ADM no sistema, os campos <b>"Entrada"</b> e <b>"Saída"</b> já sairão preenchidos! Os demais dias e a assinatura ficarão em branco para caneta.
@@ -366,18 +432,25 @@ export const MotoboyReports = ({ user, motoboys }) => {
           </div>
         )}
 
-        {previewOpen && previewHtml && (
+        {previewOpen && (
           <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
             <div style={{ backgroundColor: '#fff', borderRadius: '12px', width: '90vw', maxWidth: '960px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
               <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: '1rem', color: '#0f172a' }}>Prévia da Folha de Ponto</strong>
-                <Button onClick={() => setPreviewOpen(false)} variant="secondary" style={{ padding: '6px 12px' }}>Fechar</Button>
+                <strong style={{ fontSize: '1rem', color: '#0f172a' }}>Prévia da Folha de Ponto (PDF para assinatura)</strong>
+                <Button onClick={() => { setPreviewOpen(false); if (previewPdfUrl) URL.revokeObjectURL(previewPdfUrl) }} variant="secondary" style={{ padding: '6px 12px' }}>Fechar</Button>
               </div>
-              <div style={{ flex: 1, overflow: 'auto', padding: '16px', backgroundColor: '#f8fafc' }}>
-                <div
-                  dangerouslySetInnerHTML={{ __html: previewHtml }}
-                  style={{ backgroundColor: '#fff', padding: '16px', border: '1px solid #e2e8f0', borderRadius: '8px' }}
-                />
+              <div style={{ flex: 1, overflow: 'auto', padding: '16px', backgroundColor: '#f8fafc', display: 'flex', justifyContent: 'center' }}>
+                {previewPdfLoading ? (
+                  <div style={{ color: '#64748b' }}>Gerando prévia do PDF...</div>
+                ) : (
+                  <embed
+                    src={previewPdfUrl}
+                    type="application/pdf"
+                    width="100%"
+                    height="100%"
+                    style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px' }}
+                  />
+                )}
               </div>
             </div>
           </div>

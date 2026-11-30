@@ -91,6 +91,7 @@ export const TimeTracking = ({
   const [pendingMissing, setPendingMissing] = useState(null)
   const [adjustmentTime, setAdjustmentTime] = useState('')
   const [adjustmentJustificativa, setAdjustmentJustificativa] = useState('')
+  const [justificativaTipo, setJustificativaTipo] = useState('FOLGA')
 
   const formatDateBR = (dateString) => {
     const [y, m, d] = String(dateString).split('-')
@@ -166,23 +167,6 @@ export const TimeTracking = ({
     )
   }
 
-  const attendanceByMotoboy = motoboys.map((motoboy) => {
-    // Finais de semana são presumidos como folga do colaborador;
-    // não sinalizam pendência de conferência nesses dias.
-    const dayOfWeek = new Date(`${dataFiltro}T00:00:00`).getDay()
-    if (dayOfWeek === 0 || dayOfWeek === 6) return null
-    const records = timeRecords.filter((record) => record.motoboy_id === motoboy.id)
-    const day = calculateDay({
-      dateString: dataFiltro,
-      records,
-      storedSchedule: motoboy.horario_trabalho
-    })
-    const hasEntry = records.some((record) => record.tipo_registro === 'ENTRADA')
-    const hasExit = records.some((record) => record.tipo_registro === 'SAIDA')
-    const status = hasEntry !== hasExit ? 'REGISTRO_INCOMPLETO' : day.status
-    return status ? { id: motoboy.id, nome: motoboy.nome, status } : null
-  }).filter(Boolean)
-
   const pendenciesByMotoboy = motoboys.map((motoboy) => {
     const byDate = {}
     timeRecords.filter((record) => record.motoboy_id === motoboy.id).forEach((record) => {
@@ -191,6 +175,10 @@ export const TimeTracking = ({
       byDate[d].push(record)
     })
     const pendencias = Object.entries(byDate).map(([dateString, records]) => {
+      const dayOfWeek = new Date(`${dateString}T00:00:00`).getDay()
+      // Finais de semana são presumidos como folga do colaborador;
+      // não sinalizam pendência de conferência nesses dias.
+      if (dayOfWeek === 0 || dayOfWeek === 6) return null
       const day = calculateDay({ dateString, records, storedSchedule: motoboy.horario_trabalho })
       const hasEntry = records.some((record) => record.tipo_registro === 'ENTRADA')
       const hasExit = records.some((record) => record.tipo_registro === 'SAIDA')
@@ -199,9 +187,15 @@ export const TimeTracking = ({
       if (status === 'PENDENTE_CONFERENCIA') missing = ['ENTRADA', 'SAIDA']
       else if (status === 'REGISTRO_INCOMPLETO') missing = hasEntry ? ['SAIDA'] : ['ENTRADA']
       return { dateString, status, missing }
-    }).filter((p) => p.status === 'PENDENTE_CONFERENCIA' || p.status === 'REGISTRO_INCOMPLETO')
+    }).filter(Boolean).filter((p) => p.status === 'PENDENTE_CONFERENCIA' || p.status === 'REGISTRO_INCOMPLETO')
     return { id: motoboy.id, nome: motoboy.nome, pendencias }
   }).filter((m) => m.pendencias.length > 0)
+
+  // Resumo de todas as pendências (todos os dias com dados), usado no banner "Conferência necessária".
+  const attendanceByMotoboy = pendenciesByMotoboy.map(({ id, nome, pendencias }) => {
+    const primeiro = pendencias[0]
+    return primeiro ? { id, nome, status: primeiro.status } : null
+  }).filter(Boolean)
 
   const handleOpenDateOptions = (motoboy, dateString, missingTypes) => {
     setPendingMotoboy(motoboy)
@@ -215,15 +209,15 @@ export const TimeTracking = ({
   }
 
   const handleSaveJustificativa = async () => {
-    const record = timeRecords.find(
-      (r) => r.motoboy_id === pendingMotoboy.id && getLocalDateStr(r.registro_time) === pendingDate
-    )
-    if (record) {
-      await salvarObservacao(record.id, adjustmentJustificativa)
-      alert('Justificativa salva.')
-    } else {
-      alert('Justificativa anotada (sem registro de ponto para vincular).')
-    }
+    if (!justificativaTipo) return alert('Selecione a situação.')
+    // Registra a situacao como ausencia/excecao para aquele dia (inicio = fim = data).
+    await registrarAusencia({
+      motoboyId: pendingMotoboy.id,
+      tipoRegistro: justificativaTipo,
+      dataInicio: pendingDate,
+      dataFim: pendingDate
+    })
+    setJustificativaTipo('FOLGA')
     setPendingView('list')
   }
 
@@ -474,15 +468,17 @@ export const TimeTracking = ({
                   ← Voltar
                 </button>
                 <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 'bold' }}>Justificar — {pendingMotoboy.nome}</h3>
-                <p style={{ marginBottom: '12px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)}</p>
-                <textarea
-                  className="input-field"
-                  value={adjustmentJustificativa}
-                  onChange={(e) => setAdjustmentJustificativa(e.target.value)}
-                  placeholder="Digite a justificativa..."
-                  rows={3}
-                  style={{ width: '100%', resize: 'vertical', marginBottom: '12px' }}
-                />
+                <p style={{ marginBottom: '12px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)} — selecione a situação.</p>
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Situacao</label>
+                  <select className="input-field" value={justificativaTipo} onChange={(e) => setJustificativaTipo(e.target.value)} style={{ width: '100%' }}>
+                    <option value="FOLGA">Folga</option>
+                    {isAdmin && <option value="FALTA">Confirmar Falta</option>}
+                    <option value="ATESTADO">Atestado</option>
+                    <option value="FOLGA_FERIADO">Folga Feriado</option>
+                    <option value="FERIAS">Ferias</option>
+                  </select>
+                </div>
                 <div style={{ display: 'flex', gap: '10px' }}>
                   <Button onClick={() => setPendingView('options')} variant="secondary">Cancelar</Button>
                   <Button onClick={handleSaveJustificativa} style={{ backgroundColor: '#2563eb', border: 'none' }}>Salvar justificativa</Button>
