@@ -92,6 +92,7 @@ export const TimeTracking = ({
   const [adjustmentTime, setAdjustmentTime] = useState('')
   const [adjustmentJustificativa, setAdjustmentJustificativa] = useState('')
   const [justificativaTipo, setJustificativaTipo] = useState('FOLGA')
+  const [tipoFiltro, setTipoFiltro] = useState('todos')
 
   const formatDateBR = (dateString) => {
     const [y, m, d] = String(dateString).split('-')
@@ -196,6 +197,14 @@ export const TimeTracking = ({
     const primeiro = pendencias[0]
     return primeiro ? { id, nome, status: primeiro.status } : null
   }).filter(Boolean)
+
+  // Registros exibidos na tabela do dia, filtrados pela data e pelo tipo escolhidos.
+  // O timeRecords completo segue servindo ao painel de pendências (todos os dias do mês).
+  const filteredRecords = timeRecords.filter((record) => {
+    const sameDay = getLocalDateStr(record.registro_time) === dataFiltro
+    const matchesType = tipoFiltro === 'todos' || record.tipo_registro === tipoFiltro
+    return sameDay && matchesType
+  })
 
   const handleOpenDateOptions = (motoboy, dateString, missingTypes) => {
     setPendingMotoboy(motoboy)
@@ -394,9 +403,20 @@ export const TimeTracking = ({
             <button onClick={() => { setDataFiltro(getMonthStartStr()) }} style={{ padding: '6px 14px', fontSize: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '6px', cursor: 'pointer', backgroundColor: '#fff', color: '#475569' }}>Inicio do mes</button>
           </div>
           <input type="date" className="input-field" style={{ padding: '8px 12px', fontSize: '0.9rem', cursor: 'pointer' }} value={dataFiltro} onChange={(e) => setDataFiltro(e.target.value)} />
+          <select className="input-field" value={tipoFiltro} onChange={(e) => setTipoFiltro(e.target.value)} style={{ padding: '8px 12px', fontSize: '0.9rem', cursor: 'pointer', marginLeft: '8px' }}>
+            <option value="todos">Todos os tipos</option>
+            <option value="ENTRADA">Entrada</option>
+            <option value="SAIDA">Saída</option>
+            <option value="FOLGA">Folga</option>
+            <option value="FERIAS">Férias</option>
+            <option value="ATESTADO">Atestado</option>
+            <option value="FALTA">Falta</option>
+            <option value="TROCA_DE_ESCALA">Troca de escala</option>
+            <option value="FOLGA_FERIADO">Folga Feriado</option>
+          </select>
         </div>
         <div style={{ overflowX: 'auto' }}>
-          <Table columns={columns} data={timeRecords} emptyMessage="Nenhum ponto registrado neste dia." />
+          <Table columns={columns} data={filteredRecords} emptyMessage="Nenhum ponto registrado neste dia." />
         </div>
       </Card>
 
