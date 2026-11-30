@@ -4,7 +4,7 @@ import { Button } from '../../../shared/components/buttons/Button'
 import { FileBarChart, Download, FileText } from 'lucide-react'
 import { SupabaseMotoboyRepository } from '../../../infrastructure/supabase/repositories/SupabaseMotoboyRepository'
 import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
-import { generateMotoboyPdf } from '../../../core/utils/pdfGenerator'
+import { generateMotoboyPdf, generateSaldoHorasPdf } from '../../../core/utils/pdfGenerator'
 import { calculateDay, formatMinutesClock, getAttendanceStatusLabel, getLocalDateStr } from '../utils/attendance'
 
 export const MotoboyReports = ({ user, motoboys }) => {
@@ -145,20 +145,20 @@ export const MotoboyReports = ({ user, motoboys }) => {
     return () => { cancelled = true }
   }, [selectedMotoboy, selectedMonth, user.store_id, motoboys, reloadKey])
 
-  const gerarConteudoPDF = () => {
-    if (!reportData) return ''
+  // comHoras: Saldo de Horas (coluna de horas e BH). Sem ele: espelho para assinatura.
+  const montarFolha = () => {
     const [year, month] = reportData.month.split('-');
     const nomeMesStr = getNomeMes(parseInt(month) - 1);
     const diasNoMes = new Date(year, month, 0).getDate();
     const holidayData = reportData.holidayData || [];
 
-    let rowsHtml = '';
+    const rows = [];
     
     for (let i = 1; i <= 31; i++) {
         let entradaTime = '';
         let saidaTime = '';
         let statusDoDia = null;
-        let balanceDoDia = 0;
+        let horasDoDia = '';
 
         if (i <= diasNoMes) {
             const dayString = `${year}-${month}-${String(i).padStart(2, '0')}`;
@@ -174,7 +174,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
               holiday: holidayForMotoboy
             })
             statusDoDia = dayData.status ? getAttendanceStatusLabel(dayData.status) : null
-            balanceDoDia = dayData.balance;
+            horasDoDia = formatMinutesClock(dayData.balance);
 
             if (dayData.realEntry != null) entradaTime = formatMinutesClock(dayData.realEntry)
             if (dayData.realExit != null) saidaTime = formatMinutesClock(dayData.realExit)
@@ -189,14 +189,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
 
         }
 
-        rowsHtml += `
-            <tr>
-                <td class="bold">${i}</td>
-                <td>${entradaTime}</td>
-                <td>${saidaTime}</td>
-            <td>${formatMinutesClock(balanceDoDia)}</td>
-        </tr>
-        `;
+        rows.push({ day: i, entrada: entradaTime, saida: saidaTime, horas: horasDoDia });
     }
 
     const saldoTotalMes = reportData.saldoTotalMes
@@ -204,11 +197,26 @@ export const MotoboyReports = ({ user, motoboys }) => {
     const saldoAbs = Math.abs(saldoTotalMes);
     const saldoH = Math.floor(saldoAbs / 60);
     const saldoM = saldoAbs % 60;
+    const saldo = `${saldoHrs}${String(saldoH).padStart(2, '0')}:${String(saldoM).padStart(2, '0')}`;
+
+    return { rows, saldo, nomeMes: nomeMesStr, year, horario: getHorarioResumo(reportData.motoboy.horario_trabalho) }
+  }
+
+  const gerarConteudoHtml = (comHoras) => {
+    if (!reportData) return ''
+    const { rows, saldo, nomeMes, year, horario } = montarFolha()
+    const rowsHtml = rows.map((row) => `
+            <tr>
+                <td class="bold">${row.day}</td>
+                <td>${row.entrada}</td>
+                <td>${row.saida}</td>
+                ${comHoras ? `<td>${row.horas}</td>` : ''}
+            </tr>`).join('')
 
     const conteudoPDF = `
       <html>
         <head>
-          <title>Folha de Ponto - ${reportData.motoboy.nome}</title>
+          <title>${comHoras ? 'Saldo de Horas' : 'Folha de Ponto'} - ${reportData.motoboy.nome}</title>
           <style>
             @page { size: A4 portrait; margin: 5mm 6mm 0.5mm 6mm; }
             html, body {
@@ -309,17 +317,17 @@ export const MotoboyReports = ({ user, motoboys }) => {
           
           <div class="header-info">
             <div>MOTOBOY: &nbsp; ${reportData.motoboy.nome}</div>
-            <div>MÊS: ${nomeMesStr} ${year}</div>
-            <div>HORÁRIO: ${getHorarioResumo(reportData.motoboy.horario_trabalho)}</div>
+            <div>MÊS: ${nomeMes} ${year}</div>
+            <div>HORÁRIO: ${horario}</div>
           </div>
 
           <table>
             <thead>
               <tr>
                 <th style="width: 15%;">DIA</th>
-                <th style="width: 30%;">HORÁRIO DE ENTRADA</th>
-                <th style="width: 30%;">HORÁRIO DE SAÍDA</th>
-                <th style="width: 25%;">HORAS (+/-)</th>
+                <th style="width: ${comHoras ? '30%' : '42.5%'};">HORÁRIO DE ENTRADA</th>
+                <th style="width: ${comHoras ? '30%' : '42.5%'};">HORÁRIO DE SAÍDA</th>
+                ${comHoras ? '<th style="width: 25%;">HORAS (+/-)</th>' : ''}
               </tr>
             </thead>
             <tbody>
@@ -332,9 +340,9 @@ export const MotoboyReports = ({ user, motoboys }) => {
             <div class="signature-text">Assinatura</div>
           </div>
 
-          <div class="saldo-bh">
-            <strong>SALDO DE HORAS DO MÊS (BH):</strong> ${saldoHrs}${String(saldoH).padStart(2, '0')}:${String(saldoM).padStart(2, '0')}
-          </div>
+          ${comHoras ? `<div class="saldo-bh">
+            <strong>SALDO DE HORAS DO MÊS (BH):</strong> ${saldo}
+          </div>` : ''}
         </body>
       </html>
     `;
@@ -346,7 +354,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
       alert('Carregue a folha de ponto antes de visualizar o saldo.')
       return
     }
-    setPreviewSaldoHtml(gerarConteudoPDF())
+    setPreviewSaldoHtml(gerarConteudoHtml(true))
     setPreviewSaldoOpen(true)
   }
 
@@ -354,7 +362,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
     if (!reportData) return
     setIsExportingPdf(true)
     try {
-      await generateMotoboyPdf(reportData)
+      await generateSaldoHorasPdf({ motoboyNome: reportData.motoboy.nome, ...montarFolha() })
     } catch (err) {
       alert('Erro ao gerar PDF: ' + err.message)
     } finally {
@@ -367,7 +375,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
       alert('Carregue a folha de ponto antes de visualizar a prévia.')
       return
     }
-    setPreviewHtml(gerarConteudoPDF())
+    setPreviewHtml(gerarConteudoHtml(false))
     setPreviewOpen(true)
   }
 
@@ -425,7 +433,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
                 </div>
               </div>
             </div>
-            <iframe className="mtb-sheet" title="Folha de ponto" sandbox="" srcDoc={gerarConteudoPDF()} />
+            <iframe className="mtb-sheet" title="Folha de ponto" sandbox="" srcDoc={gerarConteudoHtml(false)} />
           </div>
         )}
 

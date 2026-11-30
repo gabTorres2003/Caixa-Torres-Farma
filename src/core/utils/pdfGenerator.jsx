@@ -298,3 +298,52 @@ export const generateGeneralReportPdf = async (generalData) => {
   a.click()
   URL.revokeObjectURL(url)
 }
+
+// Saldo de Horas: mesmas linhas exibidas na tela, com coluna de horas e BH ao final.
+export const generateSaldoHorasPdf = async ({ motoboyNome, rows, saldo, nomeMes, year, horario }) => {
+  const columns = [
+    ['day', 'DIA', '12%'],
+    ['entrada', 'ENTRADA', '33%'],
+    ['saida', 'SAÍDA', '33%'],
+    ['horas', 'HORAS (+/-)', '22%'],
+  ]
+  const cell = (width) => ({ ...styles.cell, width, flexGrow: 0, textAlign: 'center' })
+
+  const doc = (
+    <Document>
+      <Page size="A4" style={styles.page}>
+        <Text style={styles.title}>FOLHA DE PONTO</Text>
+        <View style={styles.headerRow}>
+          <Text>MOTOBOY: {motoboyNome}</Text>
+          <Text>MÊS: {nomeMes} {year}</Text>
+          <Text>HORÁRIO: {horario}</Text>
+        </View>
+        <View style={styles.table}>
+          <View style={[styles.tableRow, styles.tableHeader]}>
+            {columns.map(([key, label, width]) => <Text key={key} style={cell(width)}>{label}</Text>)}
+          </View>
+          {rows.map((row) => (
+            <View key={row.day} style={styles.tableRow}>
+              {columns.map(([key, , width]) => <Text key={key} style={cell(width)}>{row[key] || ' '}</Text>)}
+            </View>
+          ))}
+        </View>
+        <View style={styles.signatureBox}>
+          <View style={styles.signatureLine} />
+          <Text style={styles.signatureText}>Assinatura</Text>
+        </View>
+        <View style={[styles.summaryCard, { marginTop: 16, alignItems: 'center' }]}>
+          <Text style={{ fontSize: 11, fontWeight: 'bold' }}>SALDO DE HORAS DO MÊS (BH): {saldo}</Text>
+        </View>
+      </Page>
+    </Document>
+  )
+
+  const blob = await pdf(doc).toBlob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `saldo-horas-${motoboyNome.replace(/\s+/g, '-')}-${nomeMes}-${year}.pdf`
+  a.click()
+  URL.revokeObjectURL(url)
+}
