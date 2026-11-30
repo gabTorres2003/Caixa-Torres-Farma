@@ -71,11 +71,13 @@ export const getDayStatus = (records, dateString, schedule, holiday) => {
   if (hasEntry !== hasExit) return 'REGISTRO_INCOMPLETO'
   if (hasEntry && hasExit) return null
 
-  // Folga só é inferida quando existe marcação explícita ou quando o dia
-  // não tem jornada prevista. Dia escalado sem ponto aguarda conferência.
-  if (schedule) return 'PENDENTE_CONFERENCIA'
+  // Fim de semana sem nenhuma marcação é folga, mesmo que haja escala
+  // cadastrada para sábado/domingo (ex.: plantão eventual não cumprido).
   const weekday = new Date(`${dateString}T00:00:00`).getDay()
-  return weekday === 0 || weekday === 6 ? 'FOLGA' : 'SEM_ESCALA'
+  if (weekday === 0 || weekday === 6) return 'FOLGA'
+
+  // Dia de semana escalado sem ponto aguarda conferência; sem escala, não há pendência.
+  return schedule ? 'PENDENTE_CONFERENCIA' : 'SEM_ESCALA'
 }
 
 export const calculateDay = ({ dateString, records, storedSchedule, holiday }) => {

@@ -198,10 +198,6 @@ export const TimeTracking = ({
       byDate[d].push(record)
     })
     const pendencias = Object.entries(byDate).map(([dateString, records]) => {
-      const dayOfWeek = new Date(`${dateString}T00:00:00`).getDay()
-      // Finais de semana são presumidos como folga do colaborador;
-      // não sinalizam pendência de conferência nesses dias.
-      if (dayOfWeek === 0 || dayOfWeek === 6) return null
       const day = calculateDay({ dateString, records, storedSchedule: motoboy.horario_trabalho })
       const hasEntry = records.some((record) => record.tipo_registro === 'ENTRADA')
       const hasExit = records.some((record) => record.tipo_registro === 'SAIDA')
