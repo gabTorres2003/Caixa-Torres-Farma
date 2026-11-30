@@ -1,0 +1,48 @@
+/* Estilos do módulo Motoboys (escopo: .mtb-root) */
+.mtb-root { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.mtb-root .card { min-width: 0; }
+.mtb-root .card-title { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid #e2e8f0; }
+.mtb-root .table-wrapper { overflow-x: auto; }
+.mtb-root .table th { text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.04em; white-space: nowrap; }
+.mtb-root .table tbody tr:hover { background: #f8fafc; }
+.mtb-root button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+.mtb-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
+.mtb-tabs { display: flex; gap: 8px; border-bottom: 2px solid #e2e8f0; padding-bottom: 8px; flex-wrap: wrap; }
+.mtb-refresh { display: inline-flex; align-items: center; gap: 8px; align-self: flex-end; font-size: 0.8rem; color: #64748b; }
+
+.mtb-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 16px; padding: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; }
+.mtb-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 170px; min-width: 0; }
+.mtb-field > span { font-size: 0.75rem; font-weight: bold; color: #475569; }
+.mtb-field .input-field { width: 100%; padding: 8px 12px; font-size: 0.9rem; }
+.mtb-chips { display: flex; gap: 6px; flex-wrap: wrap; flex-basis: 100%; }
+.mtb-chip { padding: 6px 14px; font-size: 0.85rem; border: 1px solid #e2e8f0; border-radius: 999px; background: #fff; color: #475569; cursor: pointer; }
+.mtb-chip[aria-pressed="true"] { background: var(--color-primary); border-color: var(--color-primary); color: #fff; font-weight: bold; }
+.mtb-count { margin: 0 0 8px; font-size: 0.8rem; color: #64748b; }
+
+.mtb-badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 0.75rem; font-weight: bold; white-space: nowrap; background: #e5e7eb; color: #1f2937; }
+.mtb-badge--ENTRADA { background: #dcfce7; color: #166534; }
+.mtb-badge--SAIDA { background: #fee2e2; color: #991b1b; }
+.mtb-badge--FOLGA, .mtb-badge--FOLGA_FERIADO { background: #e0e7ff; color: #3730a3; }
+.mtb-badge--FERIAS { background: #cffafe; color: #155e75; }
+.mtb-badge--ATESTADO { background: #f3e8ff; color: #6b21a8; }
+.mtb-badge--FALTA { background: #991b1b; color: #fff; }
+.mtb-badge--TROCA_DE_ESCALA, .mtb-badge--pendente { background: #fef3c7; color: #92400e; }
+
+.mtb-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1000; }
+.mtb-overlay--error { z-index: 1100; }
+.mtb-dialog { background: #fff; border-radius: 12px; padding: 24px; width: 100%; max-width: 480px; max-height: 92vh; overflow-y: auto; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2); }
+.mtb-dialog--error { max-width: 420px; border-top: 5px solid #dc2626; text-align: center; }
+.mtb-dialog--sheet { max-width: 1000px; padding: 0; display: flex; flex-direction: column; }
+
+.mtb-sheet { display: block; width: 100%; max-width: 210mm; height: 75vh; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; }
+.mtb-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+  .mtb-root { gap: 16px; }
+  .mtb-tabs button { flex: 1 1 100%; justify-content: center; }
+  .mtb-field { flex-basis: 100%; }
+  .mtb-actions > * { flex: 1 1 100%; }
+  .mtb-dialog { padding: 16px; }
+  .mtb-dialog--sheet { padding: 0; }
+}

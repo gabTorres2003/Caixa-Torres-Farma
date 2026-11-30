@@ -1,5 +1,14 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { SupabaseMotoboyRepository } from '../../infrastructure/supabase/repositories/SupabaseMotoboyRepository'
+
+// Intervalo do mês da data filtrada; null quando a data está vazia ou incompleta.
+const getMonthRange = (dateString) => {
+  const match = String(dateString || '').match(/^([1-9]\d{3})-(\d{2})-\d{2}$/)
+  if (!match) return null
+  const [, year, month] = match
+  const lastDay = new Date(Number(year), Number(month), 0).getDate()
+  return { start: `${year}-${month}-01`, end: `${year}-${month}-${lastDay}` }
+}
 
 export const useMotoboys = (user, dataFiltro) => {
   const isAdmin = user?.role === 'ADMIN'
@@ -9,31 +18,61 @@ export const useMotoboys = (user, dataFiltro) => {
   const [isPageLoading, setIsPageLoading] = useState(true)
   const [isActionLoading, setIsActionLoading] = useState(false)
 
-  const carregarDados = useCallback(async () => {
-    if (!user?.store_id) return
-    setIsPageLoading(true)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const storeId = user?.store_id
+  // Refs evitam que uma recarga antiga use outro filtro ou sobrescreva uma mais nova.
+  const dataFiltroRef = useRef(dataFiltro)
+  dataFiltroRef.current = dataFiltro
+  const loadedStoreRef = useRef(null)
+  const timeRequestRef = useRef(0)
+  const dataRequestRef = useRef(0)
+
+  // Atualiza somente os registros de ponto, sem loading de página.
+  const refreshTimeRecords = useCallback(async () => {
+    const range = getMonthRange(dataFiltroRef.current)
+    if (!storeId || !range) return false
+    const requestId = ++timeRequestRef.current
+    setIsRefreshing(true)
     try {
-      const [year, month] = String(dataFiltro).split('-')
-      const startOfMonth = `${year}-${String(month).padStart(2, '0')}-01`
-      const lastDay = new Date(year, month, 0).getDate()
-      const endOfMonth = `${year}-${String(month).padStart(2, '0')}-${lastDay}`
-      const [motoboysData, timeData, routesData] = await Promise.all([
-        SupabaseMotoboyRepository.getMotoboys(user.store_id),
-        SupabaseMotoboyRepository.getTimeTracking(user.store_id, startOfMonth, endOfMonth),
-        SupabaseMotoboyRepository.getRoutesByDate(user.store_id, dataFiltro)
+      const timeData = await SupabaseMotoboyRepository.getTimeTracking(storeId, range.start, range.end)
+      if (requestId === timeRequestRef.current) setTimeRecords(timeData)
+      return true
+    } catch (err) {
+      console.error('Erro ao atualizar registros de ponto:', err.message)
+      return false
+    } finally {
+      if (requestId === timeRequestRef.current) setIsRefreshing(false)
+    }
+  }, [storeId])
+
+  // O loading de página só aparece na primeira carga da loja; as demais são silenciosas.
+  const carregarDados = useCallback(async () => {
+    if (!storeId) return
+    const dateString = dataFiltroRef.current
+    if (!getMonthRange(dateString)) {
+      setIsPageLoading(false)
+      return
+    }
+    const requestId = ++dataRequestRef.current
+    if (loadedStoreRef.current !== storeId) setIsPageLoading(true)
+    try {
+      const [motoboysData, routesData] = await Promise.all([
+        SupabaseMotoboyRepository.getMotoboys(storeId),
+        SupabaseMotoboyRepository.getRoutesByDate(storeId, dateString),
+        refreshTimeRecords()
       ])
-      
+      if (requestId !== dataRequestRef.current) return
       setMotoboys(motoboysData)
-      setTimeRecords(timeData)
       setRoutes(routesData)
+      loadedStoreRef.current = storeId
     } catch (err) {
       console.error('Erro ao buscar dados dos motoboys:', err.message)
     } finally {
-      setIsPageLoading(false)
+      if (requestId === dataRequestRef.current) setIsPageLoading(false)
     }
-  }, [user, dataFiltro])
+  }, [storeId, refreshTimeRecords])
 
-  useEffect(() => { carregarDados() }, [carregarDados])
+  useEffect(() => { carregarDados() }, [carregarDados, dataFiltro])
 
   // === GESTÃO DE MOTOBOYS (CRIAR, EDITAR E EXCLUIR) ===
   const salvarMotoboy = async (payload, editingId) => {
@@ -92,7 +131,7 @@ export const useMotoboys = (user, dataFiltro) => {
         await SupabaseMotoboyRepository.registerTime(payload)
         alert('Registro manual inserido com sucesso!')
       }
-      await carregarDados()
+      await refreshTimeRecords()
       return true
     } catch (err) {
       alert('Erro ao salvar horário manual: ' + err.message)
@@ -127,7 +166,7 @@ export const useMotoboys = (user, dataFiltro) => {
       }
 
       await SupabaseMotoboyRepository.registerTimeBulk(dias)
-      await carregarDados()
+      await refreshTimeRecords()
       alert(`${tipoRegistro} registrado com sucesso!`)
       return true
     } catch (err) {
@@ -147,7 +186,7 @@ export const useMotoboys = (user, dataFiltro) => {
         tipo_registro: tipoRegistro, registro_time: new Date().toISOString(),
         registered_by: user.id
       })
-      await carregarDados()
+      await refreshTimeRecords()
       alert(`Ponto de ${tipoRegistro} registrado com sucesso!`)
       return true
     } catch (err) {
@@ -166,7 +205,7 @@ export const useMotoboys = (user, dataFiltro) => {
     setIsActionLoading(true)
     try {
       await SupabaseMotoboyRepository.updateTimeRecord(id, { observacoes })
-      await carregarDados()
+      await refreshTimeRecords()
       return true
     } catch (err) {
       alert('Erro ao salvar observacao: ' + err.message)
@@ -220,7 +259,7 @@ export const useMotoboys = (user, dataFiltro) => {
       }
 
       await SupabaseMotoboyRepository.registerTimeBulk(todosRegistros)
-      await carregarDados()
+      await refreshTimeRecords()
       alert(`${tipoRegistro} registrado para ${motoboyIds.length} motoboys com sucesso!`)
       return true
     } catch (err) {
@@ -240,7 +279,7 @@ export const useMotoboys = (user, dataFiltro) => {
     setIsActionLoading(true)
     try {
       await SupabaseMotoboyRepository.deleteTimeRecord(id)
-      await carregarDados()
+      await refreshTimeRecords()
     } catch (err) {
       alert('Erro ao excluir registro de ponto: ' + err.message)
     } finally {
@@ -300,7 +339,7 @@ export const useMotoboys = (user, dataFiltro) => {
   }
 
   return {
-    motoboys, timeRecords, routes, isPageLoading, isActionLoading,
+    motoboys, timeRecords, routes, isPageLoading, isActionLoading, isRefreshing, refreshTimeRecords,
     carregarDados, registrarPonto, registrarHorarioManual, registrarAusencia, excluirPonto, cadastrarRota, atualizarStatusRota, excluirRota, 
     salvarMotoboy, excluirMotoboy, salvarObservacao, registrarTrocaTurno, registrarAusenciaMulti
   }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Card } from '../../../shared/components/cards/Card'
 import { Button } from '../../../shared/components/buttons/Button'
 import { FileBarChart, Download, FileText } from 'lucide-react'
@@ -15,12 +15,13 @@ export const MotoboyReports = ({ user, motoboys }) => {
   
   const [reportData, setReportData] = useState(null)
   const [isGenerating, setIsGenerating] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
   const [isExportingPdf, setIsExportingPdf] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewHtml, setPreviewHtml] = useState('')
   const [previewSaldoOpen, setPreviewSaldoOpen] = useState(false)
   const [previewSaldoHtml, setPreviewSaldoHtml] = useState('')
-  const [saldoTotalMes, setSaldoTotalMes] = useState(0)
 
   const getNomeMes = (mesIndex) => {
     const meses = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'];
@@ -68,10 +69,16 @@ export const MotoboyReports = ({ user, motoboys }) => {
     return horarios.semana || horarios.sabado || horarios.domingo || 'NÃO INFORMADO'
   }
 
-  const handleGenerateReport = async () => {
-    if (!selectedMotoboy || !selectedMonth) return alert("Selecione o motoboy e o mês/ano.")
+  // A folha é gerada sozinha ao escolher motoboy e mês. Respostas antigas são descartadas.
+  useEffect(() => {
+    let cancelled = false
+    setReportData(null)
+    setLoadError('')
+    setIsGenerating(false)
+    if (!selectedMotoboy || !/^[2-9]\d{3}-\d{2}$/.test(selectedMonth)) return undefined
+
+    const load = async () => {
     setIsGenerating(true)
-    
     try {
       const [year, month] = selectedMonth.split('-');
       const startOfMonth = `${year}-${month}-01`;
@@ -101,12 +108,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
       })
 
       const targetMotoboy = motoboys.find(m => m.id === selectedMotoboy);
-
-      setReportData({
-        motoboy: targetMotoboy, month: selectedMonth, timeRecords: myTime, routes: myRoutes,
-        holidayData,
-        metrics: { totalKm, totalRotas, noPrazo, atrasadas }
-      })
+      if (cancelled || !targetMotoboy) return
 
       // Saldo mensal (BH): soma dos saldos diários apurados (ignora dias sem apuracao).
       const [yearSaldo, monthNum] = selectedMonth.split('-');
@@ -127,14 +129,21 @@ export const MotoboyReports = ({ user, motoboys }) => {
         });
         if (dayData.balance != null) saldoMes += dayData.balance;
       }
-      setSaldoTotalMes(saldoMes);
-
+      setReportData({
+        motoboy: targetMotoboy, month: selectedMonth, timeRecords: myTime, routes: myRoutes,
+        holidayData, saldoTotalMes: saldoMes,
+        metrics: { totalKm, totalRotas, noPrazo, atrasadas }
+      })
     } catch (err) {
-      alert("Erro ao gerar relatório: " + err.message)
+      if (!cancelled) setLoadError(err.message)
     } finally {
-      setIsGenerating(false)
+      if (!cancelled) setIsGenerating(false)
     }
-  }
+    }
+
+    load()
+    return () => { cancelled = true }
+  }, [selectedMotoboy, selectedMonth, user.store_id, motoboys, reloadKey])
 
   const gerarConteudoPDF = () => {
     if (!reportData) return ''
@@ -190,6 +199,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
         `;
     }
 
+    const saldoTotalMes = reportData.saldoTotalMes
     const saldoHrs = saldoTotalMes >= 0 ? '+' : '-';
     const saldoAbs = Math.abs(saldoTotalMes);
     const saldoH = Math.floor(saldoAbs / 60);
@@ -376,28 +386,35 @@ export const MotoboyReports = ({ user, motoboys }) => {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '24px' }}>
       <Card title="Geração da Folha de Ponto" icon={FileBarChart}>
-        <div style={{ display: 'flex', gap: '16px', alignItems: 'end', flexWrap: 'wrap', backgroundColor: '#f8fafc', padding: '16px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-          <div style={{ flex: 1, minWidth: '200px' }}>
-            <label style={{ fontSize: '0.85rem', fontWeight: 'bold', color: 'var(--color-text-main)', display: 'block', marginBottom: '8px' }}>Mês/Ano de Referência</label>
-            <input type="month" className="input-field" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} style={{ width: '100%' }} />
-          </div>
-          <div style={{ flex: 1, minWidth: '200px' }}>
-            <label style={{ fontSize: '0.85rem', fontWeight: 'bold', color: 'var(--color-text-main)', display: 'block', marginBottom: '8px' }}>Selecione o Motoboy</label>
-            <select className="input-field" value={selectedMotoboy} onChange={(e) => setSelectedMotoboy(e.target.value)} style={{ width: '100%' }}>
+        <div className="mtb-toolbar">
+          <label className="mtb-field">
+            <span>Mês/Ano de Referência</span>
+            <input type="month" className="input-field" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} />
+          </label>
+          <label className="mtb-field">
+            <span>Motoboy</span>
+            <select className="input-field" value={selectedMotoboy} onChange={(e) => setSelectedMotoboy(e.target.value)}>
               <option value="">Selecione...</option>
               {motoboys.map(m => <option key={m.id} value={m.id}>{m.nome}</option>)}
             </select>
-          </div>
-          <div>
-            <Button onClick={handleGenerateReport} isLoading={isGenerating} icon={FileBarChart}>Carregar Informações</Button>
-          </div>
+          </label>
+          {reportData && <Button onClick={() => setReloadKey((k) => k + 1)} variant="secondary">Atualizar folha</Button>}
         </div>
+
+        {!selectedMotoboy && <p className="mtb-count">Selecione um motoboy para ver a folha de ponto.</p>}
+        {isGenerating && <p role="status" className="mtb-count">Carregando folha de ponto…</p>}
+        {loadError && (
+          <div role="alert" style={{ padding: '14px', border: '1px solid #fca5a5', borderRadius: '8px', background: '#fef2f2', color: '#991b1b' }}>
+            <p style={{ margin: '0 0 10px' }}>Erro ao gerar a folha: {loadError}</p>
+            <Button onClick={() => setReloadKey((k) => k + 1)} variant="secondary">Tentar novamente</Button>
+          </div>
+        )}
 
         {reportData && (
           <div style={{ marginTop: '24px', borderTop: '2px solid #e2e8f0', paddingTop: '24px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--color-primary)' }}>Folha Pronta para Impressão</h3>
-              <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--color-primary)' }}>Folha de ponto — {reportData.motoboy.nome}</h3>
+              <div className="mtb-actions">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <Button onClick={handleSaldoHoras} icon={FileBarChart} style={{ backgroundColor: '#16a34a', border: 'none' }}>Saldo de Horas</Button>
                   <Button onClick={handleExportPdfSaldoHoras} isLoading={isExportingPdf} icon={Download} style={{ backgroundColor: '#7c3aed', border: 'none', fontSize: '0.8rem', padding: '6px 10px' }}>Exportar PDF</Button>
@@ -408,9 +425,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
                 </div>
               </div>
             </div>
-            <div style={{ padding: '16px', backgroundColor: '#f0fdf4', borderRadius: '8px', border: '1px solid #86efac', color: '#166534', fontSize: '0.9rem' }}>
-              O sistema mesclou o modelo fotográfico com as informações digitais. Se o motoboy tiver pontos registrados pelo ADM no sistema, os campos <b>"Entrada"</b> e <b>"Saída"</b> já sairão preenchidos! Os demais dias e a assinatura ficarão em branco para caneta.
-            </div>
+            <iframe className="mtb-sheet" title="Folha de ponto" sandbox="" srcDoc={gerarConteudoPDF()} />
           </div>
         )}
 
@@ -422,10 +437,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
                 <Button onClick={() => setPreviewOpen(false)} variant="secondary" style={{ padding: '6px 12px' }}>Fechar</Button>
               </div>
               <div style={{ flex: 1, overflow: 'auto', padding: '16px', backgroundColor: '#f8fafc', display: 'flex', justifyContent: 'center' }}>
-                <div
-                  dangerouslySetInnerHTML={{ __html: previewHtml }}
-                  style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '20px', width: '100%', maxWidth: '210mm', boxSizing: 'border-box' }}
-                />
+                <iframe className="mtb-sheet" title="Prévia da folha de ponto" sandbox="" srcDoc={previewHtml} />
               </div>
             </div>
           </div>
@@ -439,10 +451,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
                 <Button onClick={() => setPreviewSaldoOpen(false)} variant="secondary" style={{ padding: '6px 12px' }}>Fechar</Button>
               </div>
               <div style={{ flex: 1, overflow: 'auto', padding: '16px', backgroundColor: '#f8fafc', display: 'flex', justifyContent: 'center' }}>
-                <div
-                  dangerouslySetInnerHTML={{ __html: previewSaldoHtml }}
-                  style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '20px', width: '100%', maxWidth: '210mm', boxSizing: 'border-box' }}
-                />
+                <iframe className="mtb-sheet" title="Prévia da folha de ponto" sandbox="" srcDoc={previewSaldoHtml} />
               </div>
             </div>
           </div>

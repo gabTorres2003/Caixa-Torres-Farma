@@ -11,6 +11,7 @@ import { Modal } from '../../shared/components/modals/Modal'
 import { FormInput } from '../../shared/components/forms/FormInput'
 import { Card } from '../../shared/components/cards/Card'
 import { Table } from '../../shared/components/tables/Table'
+import './motoboys.css'
 import { Loader2, Clock, FileBarChart, FileText, UserPlus, Users, Pencil, Trash2, BarChart3 } from 'lucide-react'
 
 const parseHorarioTrabalho = (texto) => {
@@ -128,9 +129,9 @@ export const Motoboys = () => {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+    <div className="mtb-root">
       
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+      <div className="mtb-header">
         <div>
           <h1 style={{ fontSize: '1.875rem', color: 'var(--color-primary)', fontWeight: 'bold' }}>Gestão de Motoboys</h1>
           <p style={{ color: 'var(--color-text-muted)' }}>Controle de ponto, equipe e relatórios operacionais.</p>
@@ -138,7 +139,7 @@ export const Motoboys = () => {
         <Button onClick={() => handleOpenCadastro()} icon={UserPlus}>Cadastrar Motoboy</Button>
       </div>
 
-      <div style={{ display: 'flex', gap: '8px', borderBottom: '2px solid #e2e8f0', paddingBottom: '8px', flexWrap: 'wrap' }}>
+      <div className="mtb-tabs">
         {visibleTabs.includes('PONTO') && (
           <button 
             onClick={() => setActiveTab('PONTO')}
@@ -164,6 +165,10 @@ export const Motoboys = () => {
           </button>
         )}
       </div>
+
+      {hookData.isRefreshing && (
+        <div className="mtb-refresh" role="status"><Loader2 className="animate-spin" size={16} /> Atualizando registros…</div>
+      )}
 
       {activeTab === 'PONTO' && <TimeTracking {...hookData} userRole={user?.role} dataFiltro={dataFiltro} setDataFiltro={setDataFiltro} />}
       {activeTab === 'RELATORIOS' && (

@@ -2,14 +2,17 @@ import React, { useState } from 'react'
 import { Card } from '../../../shared/components/cards/Card'
 import { Table } from '../../../shared/components/tables/Table'
 import { Button } from '../../../shared/components/buttons/Button'
-import { calculateDay, getLocalDateStr, getAttendanceStatusLabel } from '../utils/attendance'
+import { calculateDay, getLocalDateStr, canJustify } from '../utils/attendance'
+import { ErrorDialog } from './ErrorDialog'
+import { DateFilterInput } from './DateFilterInput'
 import { Clock, Calendar, Trash2, ArrowRightCircle, ArrowLeftCircle, MessageSquare, ArrowLeftRight, CheckSquare } from 'lucide-react'
 
-const getLocalDateTimeValue = () => {
-  const local = new Date()
-  const offset = local.getTimezoneOffset() * 60000
-  return new Date(local.getTime() - offset).toISOString().slice(0, 16)
+const toLocalInputValue = (date) => {
+  const offset = date.getTimezoneOffset() * 60000
+  return new Date(date.getTime() - offset).toISOString().slice(0, 16)
 }
+
+const getLocalDateTimeValue = () => toLocalInputValue(new Date())
 
 const getTipoLabel = (tipo) => {
   const mapa = {
@@ -93,6 +96,11 @@ export const TimeTracking = ({
   const [adjustmentJustificativa, setAdjustmentJustificativa] = useState('')
   const [justificativaTipo, setJustificativaTipo] = useState('FOLGA')
   const [tipoFiltro, setTipoFiltro] = useState('todos')
+  const [motoboyFiltro, setMotoboyFiltro] = useState('todos')
+  const [ordenacao, setOrdenacao] = useState('data-desc')
+  const [errorDialog, setErrorDialog] = useState(null)
+
+  const showError = (message, title = 'Não foi possível continuar') => setErrorDialog({ title, message })
 
   const formatDateBR = (dateString) => {
     const [y, m, d] = String(dateString).split('-')
@@ -127,14 +135,14 @@ export const TimeTracking = ({
   }
 
   const handleRegistrar = async (tipo) => {
-    if (!selectedMotoboy) return alert('Selecione um motoboy primeiro!')
-    await registrarPonto(selectedMotoboy, tipo)
-    setSelectedMotoboy('')
+    if (!selectedMotoboy) return showError('Selecione um motoboy primeiro.')
+    const ok = await registrarPonto(selectedMotoboy, tipo)
+    if (ok) setSelectedMotoboy('')
   }
 
   const handleSaveManualTime = async () => {
     if (!selectedMotoboy || !manualForm.registro_time) {
-      return alert('Selecione o motoboy e informe a data/hora do ponto.')
+      return showError('Selecione o motoboy e informe a data/hora do ponto.')
     }
 
     // Usuarios comuns so podem inserir novo registro (sem id).
@@ -144,23 +152,24 @@ export const TimeTracking = ({
     payload.tipo_registro = manualForm.tipo_registro
     payload.registro_time = new Date(`${manualForm.registro_time}:00`).toISOString()
 
-    await registrarHorarioManual(payload)
-    resetManualForm()
+    const ok = await registrarHorarioManual(payload)
+    if (ok) resetManualForm()
   }
 
   const handleSaveAbsence = async (tipo = absenceForm.tipoRegistro) => {
     if (selectedMotoboyIds.length === 0) {
-      return alert('Selecione ao menos um motoboy.')
+      return showError('Selecione ao menos um motoboy.')
     }
     if (!absenceForm.dataInicio || !absenceForm.dataFim) {
-      return alert('Informe o periodo da ausencia.')
+      return showError('Informe o período da ausência.')
     }
-    await registrarAusenciaMulti({
+    const ok = await registrarAusenciaMulti({
       motoboyIds: selectedMotoboyIds,
       tipoRegistro: tipo,
       dataInicio: absenceForm.dataInicio,
       dataFim: absenceForm.dataFim
     })
+    if (!ok) return
     setSelectedMotoboyIds([])
     setAbsenceForm({ motoboyId: '', tipoRegistro: 'FOLGA', dataInicio: '', dataFim: '' })
   }
@@ -171,7 +180,8 @@ export const TimeTracking = ({
     setManualForm({
       motoboy_id: row.motoboy_id,
       tipo_registro: row.tipo_registro,
-      registro_time: new Date(row.registro_time).toISOString().slice(0, 16)
+      // datetime-local usa horário local; ISO (UTC) deslocaria o ponto ao salvar.
+      registro_time: toLocalInputValue(new Date(row.registro_time))
     })
   }
 
@@ -180,8 +190,8 @@ export const TimeTracking = ({
   }
 
   const handleSaveObs = async () => {
-    await salvarObservacao(obsModal.recordId, obsModal.value)
-    setObsModal({ open: false, recordId: null, value: '' })
+    const ok = await salvarObservacao(obsModal.recordId, obsModal.value)
+    if (ok) setObsModal({ open: false, recordId: null, value: '' })
   }
 
   const toggleMotoboySelection = (motoboyId) => {
@@ -210,18 +220,17 @@ export const TimeTracking = ({
     return { id: motoboy.id, nome: motoboy.nome, pendencias }
   }).filter((m) => m.pendencias.length > 0)
 
-  // Resumo de todas as pendências (todos os dias com dados), usado no banner "Conferência necessária".
-  const attendanceByMotoboy = pendenciesByMotoboy.map(({ id, nome, pendencias }) => {
-    const primeiro = pendencias[0]
-    return primeiro ? { id, nome, status: primeiro.status } : null
-  }).filter(Boolean)
-
-  // Registros exibidos na tabela do dia, filtrados pela data e pelo tipo escolhidos.
+  // Registros da tabela: data, tipo e motoboy escolhidos, na ordem selecionada.
   // O timeRecords completo segue servindo ao painel de pendências (todos os dias do mês).
-  const filteredRecords = timeRecords.filter((record) => {
-    const sameDay = getLocalDateStr(record.registro_time) === dataFiltro
-    const matchesType = tipoFiltro === 'todos' || record.tipo_registro === tipoFiltro
-    return sameDay && matchesType
+  const porData = (a, b) => new Date(a.registro_time) - new Date(b.registro_time)
+  const filteredRecords = timeRecords.filter((record) => (
+    getLocalDateStr(record.registro_time) === dataFiltro
+    && (tipoFiltro === 'todos' || record.tipo_registro === tipoFiltro)
+    && (motoboyFiltro === 'todos' || String(record.motoboy_id) === motoboyFiltro)
+  )).sort((a, b) => {
+    if (ordenacao === 'data-asc') return porData(a, b)
+    if (ordenacao === 'tipo') return getTipoLabel(a.tipo_registro).localeCompare(getTipoLabel(b.tipo_registro)) || porData(a, b)
+    return porData(b, a)
   })
 
   const handleOpenDateOptions = (motoboy, dateString, missingTypes) => {
@@ -236,20 +245,29 @@ export const TimeTracking = ({
   }
 
   const handleSaveJustificativa = async () => {
-    if (!justificativaTipo) return alert('Selecione a situação.')
+    // Validação de apoio à tela (attendance.js); não substitui regra no servidor.
+    const check = canJustify({
+      motoboyId: pendingMotoboy.id,
+      date: pendingDate,
+      tipo: justificativaTipo,
+      records: timeRecords,
+      isAdmin
+    })
+    if (!check.ok) return showError(check.reason, 'Justificativa não permitida')
     // Registra a situacao como ausencia/excecao para aquele dia (inicio = fim = data).
-    await registrarAusencia({
+    const ok = await registrarAusencia({
       motoboyId: pendingMotoboy.id,
       tipoRegistro: justificativaTipo,
       dataInicio: pendingDate,
       dataFim: pendingDate
     })
+    if (!ok) return
     setJustificativaTipo('FOLGA')
     setPendingView('list')
   }
 
   const handleSaveAdjustment = async () => {
-    if (!adjustmentTime) return alert('Informe a data/hora do ajuste.')
+    if (!adjustmentTime) return showError('Informe a data/hora do ajuste.')
     const ok = await registrarHorarioManual({
       motoboy_id: pendingMotoboy.id,
       tipo_registro: pendingMissing,
@@ -264,16 +282,7 @@ export const TimeTracking = ({
   const columns = [
     { header: 'Data/Hora', render: (row) => new Date(row.registro_time).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) },
     { header: 'Motoboy', render: (row) => <strong style={{ color: 'var(--color-text-main)' }}>{row.motoboys?.nome}</strong> },
-    { header: 'Tipo', render: (row) => (
-        <span style={{ 
-          color: row.tipo_registro === 'ENTRADA' ? '#166534' : row.tipo_registro === 'SAIDA' ? '#991b1b' : '#1f2937',
-          backgroundColor: row.tipo_registro === 'ENTRADA' ? '#dcfce7' : row.tipo_registro === 'SAIDA' ? '#fee2e2' : '#e5e7eb',
-          padding: '4px 12px', borderRadius: '12px', fontSize: '0.8rem', fontWeight: 'bold' 
-        }}>
-          {getTipoLabel(row.tipo_registro)}
-        </span>
-      )
-    },
+    { header: 'Tipo', render: (row) => <span className={`mtb-badge mtb-badge--${row.tipo_registro}`}>{getTipoLabel(row.tipo_registro)}</span> },
     { header: 'Obs', render: (row) => (
         isAdmin ? (
         <button onClick={() => handleOpenObs(row)} style={{ background: 'none', border: 'none', color: row.observacoes ? '#2563eb' : '#94a3b8', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }} title={row.observacoes || 'Adicionar observacao'}>
@@ -284,7 +293,7 @@ export const TimeTracking = ({
       )
     },
     { header: 'Registrado por', render: (row) => <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>{row.users?.nome}</span> },
-    { header: 'Acoes', render: (row) => (
+    { header: 'Ações', render: (row) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           {isAdmin && ['ENTRADA', 'SAIDA'].includes(row.tipo_registro) && (
             <button onClick={() => handleEditManualTime(row)} style={{ background: 'none', border: 'none', color: '#d97706', cursor: 'pointer' }} title="Editar registro">
@@ -301,7 +310,7 @@ export const TimeTracking = ({
 
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '24px' }}>
-      <Card title="Relogio de Ponto Manual" icon={Clock}>
+      <Card title="Relógio de Ponto Manual" icon={Clock}>
         <div style={{ display: 'flex', gap: '16px', alignItems: 'end', flexWrap: 'wrap', backgroundColor: '#f8fafc', padding: '16px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
           <div style={{ flex: 1, minWidth: '200px' }}>
             <label style={{ fontSize: '0.85rem', fontWeight: 'bold', color: 'var(--color-text-main)', display: 'block', marginBottom: '8px' }}>Selecione o Motoboy</label>
@@ -312,7 +321,7 @@ export const TimeTracking = ({
           </div>
           <div style={{ display: 'flex', gap: '12px' }}>
             <Button onClick={() => handleRegistrar('ENTRADA')} isLoading={isActionLoading} icon={ArrowRightCircle} style={{ backgroundColor: '#16a34a', border: 'none' }}>Registrar Entrada</Button>
-            <Button onClick={() => handleRegistrar('SAIDA')} isLoading={isActionLoading} icon={ArrowLeftCircle} style={{ backgroundColor: '#dc2626', border: 'none' }}>Registrar Saida</Button>
+            <Button onClick={() => handleRegistrar('SAIDA')} isLoading={isActionLoading} icon={ArrowLeftCircle} style={{ backgroundColor: '#dc2626', border: 'none' }}>Registrar Saída</Button>
           </div>
         </div>
 
@@ -323,7 +332,7 @@ export const TimeTracking = ({
               <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Tipo</label>
               <select className="input-field" value={manualForm.tipo_registro} onChange={(e) => setManualForm({ ...manualForm, tipo_registro: e.target.value })} style={{ width: '100%' }}>
                 <option value="ENTRADA">Entrada</option>
-                <option value="SAIDA">Saida</option>
+                <option value="SAIDA">Saída</option>
               </select>
             </div>
             <div>
@@ -332,7 +341,7 @@ export const TimeTracking = ({
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
               <Button onClick={handleSaveManualTime} isLoading={isActionLoading} style={{ backgroundColor: '#2563eb', border: 'none' }}>
-                {editingManualId ? 'Salvar edicao' : 'Salvar horario'}
+                {editingManualId ? 'Salvar edição' : 'Salvar horário'}
               </Button>
               {editingManualId && (
                 <Button onClick={resetManualForm} variant="secondary">Cancelar</Button>
@@ -372,13 +381,13 @@ export const TimeTracking = ({
                   <input type="date" className="input-field" value={absenceForm.dataFim} onChange={(e) => setAbsenceForm({ ...absenceForm, dataFim: e.target.value })} style={{ width: '100%' }} />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Situacao</label>
+                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Situação</label>
                   <select className="input-field" value={absenceForm.tipoRegistro} onChange={(e) => setAbsenceForm({ ...absenceForm, tipoRegistro: e.target.value })} style={{ width: '100%' }}>
                     <option value="FOLGA">Folga</option>
                     {isAdmin && <option value="FALTA">Confirmar Falta</option>}
                     <option value="ATESTADO">Atestado</option>
                     <option value="FOLGA_FERIADO">Folga Feriado</option>
-                    <option value="FERIAS">Ferias</option>
+                    <option value="FERIAS">Férias</option>
                   </select>
                 </div>
                 <div>
@@ -396,68 +405,85 @@ export const TimeTracking = ({
           </div>
       </Card>
 
-      <Card title="Registros de Ponto do Dia">
-        {attendanceByMotoboy.length > 0 && (
+      <Card title="Registros de Ponto do Dia" icon={Calendar}>
+        {pendenciesByMotoboy.length > 0 && (
           <div role="status" aria-live="polite" style={{ marginBottom: '14px', padding: '12px 14px', background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '8px', color: '#92400e' }}>
             <strong>Conferência necessária</strong>
             <ul style={{ margin: '8px 0 0', paddingLeft: '20px' }}>
-              {attendanceByMotoboy.map(({ id, nome, status }) => (
-                <li key={id}>{nome}: {status === 'PENDENTE_CONFERENCIA' ? 'pendente de conferência' : 'registro incompleto (entrada ou saída sem par)'}</li>
+              {pendenciesByMotoboy.map(({ id, nome, pendencias }) => (
+                <li key={id}>{nome}: {pendencias.length === 1 ? '1 dia pendente' : `${pendencias.length} dias pendentes`}</li>
               ))}
             </ul>
             <Button onClick={() => setShowPendingModal(true)} style={{ backgroundColor: '#d97706', border: 'none', marginTop: '10px', alignSelf: 'flex-start' }}>
-              Ajustar pendencias
+              Ajustar pendências
             </Button>
           </div>
         )}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px', flexWrap: 'wrap' }}>
-          <label style={{ fontSize: '0.875rem', fontWeight: 'bold', color: 'var(--color-text-main)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Calendar size={18} color="var(--color-primary)"/> Filtrar:
-          </label>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            <button onClick={() => setDataFiltro(getTodayStr())} style={{ padding: '6px 14px', fontSize: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '6px', cursor: 'pointer', backgroundColor: dataFiltro === getTodayStr() ? 'var(--color-primary)' : '#fff', color: dataFiltro === getTodayStr() ? '#fff' : '#475569', fontWeight: 'bold' }}>Hoje</button>
-            <button onClick={() => setDataFiltro(getYesterdayStr())} style={{ padding: '6px 14px', fontSize: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '6px', cursor: 'pointer', backgroundColor: '#fff', color: '#475569' }}>Ontem</button>
-            <button onClick={() => { setDataFiltro(getWeekStartStr()) }} style={{ padding: '6px 14px', fontSize: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '6px', cursor: 'pointer', backgroundColor: '#fff', color: '#475569' }}>Inicio da semana</button>
-            <button onClick={() => { setDataFiltro(getMonthStartStr()) }} style={{ padding: '6px 14px', fontSize: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '6px', cursor: 'pointer', backgroundColor: '#fff', color: '#475569' }}>Inicio do mes</button>
+        <div className="mtb-toolbar">
+          <div className="mtb-chips" role="group" aria-label="Atalhos de data">
+            {[['Hoje', getTodayStr()], ['Ontem', getYesterdayStr()], ['Início da semana', getWeekStartStr()], ['Início do mês', getMonthStartStr()]].map(([label, value]) => (
+              <button key={label} type="button" className="mtb-chip" aria-pressed={dataFiltro === value} onClick={() => setDataFiltro(value)}>{label}</button>
+            ))}
           </div>
-          <input type="date" className="input-field" style={{ padding: '8px 12px', fontSize: '0.9rem', cursor: 'pointer' }} value={dataFiltro} onChange={(e) => setDataFiltro(e.target.value)} />
-          <select className="input-field" value={tipoFiltro} onChange={(e) => setTipoFiltro(e.target.value)} style={{ padding: '8px 12px', fontSize: '0.9rem', cursor: 'pointer', marginLeft: '8px' }}>
-            <option value="todos">Todos os tipos</option>
-            <option value="ENTRADA">Entrada</option>
-            <option value="SAIDA">Saída</option>
-            <option value="FOLGA">Folga</option>
-            <option value="FERIAS">Férias</option>
-            <option value="ATESTADO">Atestado</option>
-            <option value="FALTA">Falta</option>
-            <option value="TROCA_DE_ESCALA">Troca de escala</option>
-            <option value="FOLGA_FERIADO">Folga Feriado</option>
-          </select>
+          <label className="mtb-field">
+            <span>Data (Enter para aplicar)</span>
+            <DateFilterInput value={dataFiltro} onCommit={setDataFiltro} />
+          </label>
+          <label className="mtb-field">
+            <span>Motoboy</span>
+            <select className="input-field" value={motoboyFiltro} onChange={(e) => setMotoboyFiltro(e.target.value)}>
+              <option value="todos">Todos os motoboys</option>
+              {motoboys.map(m => <option key={m.id} value={m.id}>{m.nome}</option>)}
+            </select>
+          </label>
+          <label className="mtb-field">
+            <span>Tipo</span>
+            <select className="input-field" value={tipoFiltro} onChange={(e) => setTipoFiltro(e.target.value)}>
+              <option value="todos">Todos os tipos</option>
+              <option value="ENTRADA">Entrada</option>
+              <option value="SAIDA">Saída</option>
+              <option value="FOLGA">Folga</option>
+              <option value="FERIAS">Férias</option>
+              <option value="ATESTADO">Atestado</option>
+              <option value="FALTA">Falta</option>
+              <option value="TROCA_DE_ESCALA">Troca de escala</option>
+              <option value="FOLGA_FERIADO">Folga Feriado</option>
+            </select>
+          </label>
+          <label className="mtb-field">
+            <span>Ordenar por</span>
+            <select className="input-field" value={ordenacao} onChange={(e) => setOrdenacao(e.target.value)}>
+              <option value="data-desc">Data/hora: mais recente</option>
+              <option value="data-asc">Data/hora: mais antiga</option>
+              <option value="tipo">Tipo</option>
+            </select>
+          </label>
         </div>
+        <p className="mtb-count" aria-live="polite">{filteredRecords.length} registro(s)</p>
         <div style={{ overflowX: 'auto' }}>
-          <Table columns={columns} data={filteredRecords} emptyMessage="Nenhum ponto registrado neste dia." />
+          <Table columns={columns} data={filteredRecords} emptyMessage="Nenhum registro para os filtros escolhidos." />
         </div>
       </Card>
 
       {showPendingModal && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div style={{ backgroundColor: '#fff', borderRadius: '12px', padding: '24px', width: '460px', maxWidth: '92vw' }}>
+        <div className="mtb-overlay">
+          <div className="mtb-dialog" role="dialog" aria-modal="true">
             {pendingView === 'list' && (
               <>
                 <h3 style={{ margin: '0 0 16px', fontSize: '1.1rem', fontWeight: 'bold' }}>Inconsistências Pendentes</h3>
                 <p style={{ marginBottom: '16px', fontSize: '0.9rem', color: '#475569' }}>
                   Ao lado de cada motoboy há um botão com cada data que precisa de ajuste. Clique na data para justificar ou inserir o ajuste de horário.
                 </p>
+                {pendenciesByMotoboy.length === 0 && <p role="status" style={{ marginBottom: '12px', color: '#166534', fontWeight: 600 }}>Todas as pendências foram resolvidas.</p>}
                 <div style={{ maxHeight: '340px', overflowY: 'auto', marginBottom: '16px', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                   {pendenciesByMotoboy.map(({ id, nome, pendencias }) => (
                     <div key={id} style={{ padding: '10px 14px', borderBottom: '1px solid #f1f5f9' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                         <span style={{ fontWeight: '600' }}>{nome}</span>
-                        <span style={{ fontSize: '0.85rem', color: '#92400e', background: '#fffbeb', padding: '2px 8px', borderRadius: '4px' }}>
-                          pendente de conferência
-                        </span>
+                        <span className="mtb-badge mtb-badge--pendente">{pendencias.length === 1 ? '1 dia' : `${pendencias.length} dias`}</span>
                       </div>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        {pendencias.map((p) => {
+                        {[...pendencias].sort((a, b) => a.dateString.localeCompare(b.dateString)).map((p) => {
                           const label = p.status === 'REGISTRO_INCOMPLETO' ? 'registro incompleto' : 'pendente de conferência'
                           return (
                             <button
@@ -521,18 +547,18 @@ export const TimeTracking = ({
                 <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 'bold' }}>Justificar — {pendingMotoboy.nome}</h3>
                 <p style={{ marginBottom: '12px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)} — selecione a situação.</p>
                 <div style={{ marginBottom: '16px' }}>
-                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Situacao</label>
+                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Situação</label>
                   <select className="input-field" value={justificativaTipo} onChange={(e) => setJustificativaTipo(e.target.value)} style={{ width: '100%' }}>
                     <option value="FOLGA">Folga</option>
                     {isAdmin && <option value="FALTA">Confirmar Falta</option>}
                     <option value="ATESTADO">Atestado</option>
                     <option value="FOLGA_FERIADO">Folga Feriado</option>
-                    <option value="FERIAS">Ferias</option>
+                    <option value="FERIAS">Férias</option>
                   </select>
                 </div>
                 <div style={{ display: 'flex', gap: '10px' }}>
                   <Button onClick={() => setPendingView('options')} variant="secondary">Cancelar</Button>
-                  <Button onClick={handleSaveJustificativa} style={{ backgroundColor: '#2563eb', border: 'none' }}>Salvar justificativa</Button>
+                  <Button onClick={handleSaveJustificativa} isLoading={isActionLoading} style={{ backgroundColor: '#2563eb', border: 'none' }}>Salvar justificativa</Button>
                 </div>
               </>
             )}
@@ -548,7 +574,7 @@ export const TimeTracking = ({
                   {pendingMissingTypes.map((tipo) => (
                     <button
                       key={tipo}
-                      onClick={() => { setPendingMissing(tipo); setAdjustmentTime(getLocalDateTimeValue()); setPendingView('adjust') }}
+                      onClick={() => { setPendingMissing(tipo); setAdjustmentTime(`${pendingDate}T${getLocalDateTimeValue().slice(11)}`); setPendingView('adjust') }}
                       style={{ flex: 1, padding: '10px 14px', border: '1px solid #2563eb', borderRadius: '8px', background: '#eff6ff', color: '#2563eb', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}
                     >
                       {tipo === 'ENTRADA' ? 'Entrada' : 'Saída'}
@@ -583,9 +609,9 @@ export const TimeTracking = ({
       )}
 
       {obsModal.open && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div style={{ backgroundColor: '#fff', borderRadius: '12px', padding: '24px', width: '420px', maxWidth: '90vw' }}>
-            <h3 style={{ margin: '0 0 16px', fontSize: '1.1rem', fontWeight: 'bold' }}>Observacao do Registro</h3>
+        <div className="mtb-overlay">
+          <div className="mtb-dialog" role="dialog" aria-modal="true">
+            <h3 style={{ margin: '0 0 16px', fontSize: '1.1rem', fontWeight: 'bold' }}>Observação do Registro</h3>
             <textarea
               className="input-field"
               value={obsModal.value}
@@ -601,6 +627,7 @@ export const TimeTracking = ({
           </div>
         </div>
       )}
+      <ErrorDialog error={errorDialog} onClose={() => setErrorDialog(null)} />
     </div>
   )
 }

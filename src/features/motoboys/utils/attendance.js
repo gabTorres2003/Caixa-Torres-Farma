@@ -80,6 +80,39 @@ export const getDayStatus = (records, dateString, schedule, holiday) => {
   return schedule ? 'PENDENTE_CONFERENCIA' : 'SEM_ESCALA'
 }
 
+const ABSENCE_TYPES = ['FOLGA', 'FALTA', 'ATESTADO', 'FERIAS', 'FOLGA_FERIADO']
+
+// Valida se um dia pode receber a justificativa. Não grava nada.
+export const canJustify = ({ motoboyId, date, tipo, records = [], isAdmin = false }) => {
+  const deny = (reason) => ({ ok: false, reason })
+
+  if (!motoboyId) return deny('Selecione o motoboy.')
+  const parsed = new Date(`${date}T00:00:00`)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || Number.isNaN(parsed.getTime()) || getLocalDateStr(parsed) !== date) {
+    return deny('Informe uma data válida.')
+  }
+  if (!SPECIAL_STATUSES.includes(tipo)) return deny('Selecione uma situação válida.')
+  if (tipo === 'FALTA' && !isAdmin) return deny('Somente ADMIN pode registrar falta.')
+  if (date > getLocalDateStr(new Date())) return deny('Não é possível justificar uma data futura.')
+
+  const dayRecords = records.filter((record) => record.motoboy_id === motoboyId
+    && getLocalDateStr(record.registro_time) === date)
+  const hasType = (type) => dayRecords.some((record) => record.tipo_registro === type)
+  const isAbsence = ABSENCE_TYPES.includes(tipo)
+
+  if (isAbsence && hasType('ENTRADA') && hasType('SAIDA')) {
+    return deny('Este dia já tem entrada e saída registradas e não pode ser justificado como ausência.')
+  }
+
+  // Um dia aceita uma única ausência; a troca de escala só não pode se repetir.
+  const duplicated = (isAbsence ? ABSENCE_TYPES : [tipo]).find(hasType)
+  if (duplicated) {
+    return deny(`Este dia já possui a justificativa "${getAttendanceStatusLabel(duplicated)}".`)
+  }
+
+  return { ok: true, reason: null }
+}
+
 export const calculateDay = ({ dateString, records, storedSchedule, holiday }) => {
   const schedule = getScheduleForDate(dateString, storedSchedule, holiday)
   const status = getDayStatus(records, dateString, schedule, holiday)
