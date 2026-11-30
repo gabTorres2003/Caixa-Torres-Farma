@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { Card } from '../../../shared/components/cards/Card'
 import { Button } from '../../../shared/components/buttons/Button'
-import { FileBarChart, Printer, Download } from 'lucide-react'
+import { FileBarChart, Printer, Download, FileText } from 'lucide-react'
 import { SupabaseMotoboyRepository } from '../../../infrastructure/supabase/repositories/SupabaseMotoboyRepository'
 import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
 import { generateMotoboyPdf } from '../../../core/utils/pdfGenerator'
@@ -17,6 +17,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
   const [isGenerating, setIsGenerating] = useState(false)
   const [isExportingPdf, setIsExportingPdf] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewHtml, setPreviewHtml] = useState('')
 
   const getNomeMes = (mesIndex) => {
     const meses = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'];
@@ -356,6 +357,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--color-primary)' }}>Folha Pronta para Impressão</h3>
               <Button onClick={handlePrint} icon={Printer} style={{ backgroundColor: '#16a34a', border: 'none' }}>Imprimir Folha A4</Button>
+              <Button onClick={handleOpenPreview} icon={FileText} style={{ backgroundColor: '#2563eb', border: 'none' }}>Prévia na tela</Button>
               <Button onClick={handleExportPdf} isLoading={isExportingPdf} icon={Download} style={{ backgroundColor: '#7c3aed', border: 'none' }}>Exportar PDF</Button>
             </div>
             <div style={{ padding: '16px', backgroundColor: '#f0fdf4', borderRadius: '8px', border: '1px solid #86efac', color: '#166534', fontSize: '0.9rem' }}>
