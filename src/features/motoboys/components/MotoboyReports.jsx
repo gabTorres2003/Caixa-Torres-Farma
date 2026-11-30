@@ -365,6 +365,23 @@ export const MotoboyReports = ({ user, motoboys }) => {
             </div>
           </div>
         )}
+
+        {previewOpen && previewHtml && (
+          <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+            <div style={{ backgroundColor: '#fff', borderRadius: '12px', width: '90vw', maxWidth: '960px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+              <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '1rem', color: '#0f172a' }}>Prévia da Folha de Ponto</strong>
+                <Button onClick={() => setPreviewOpen(false)} variant="secondary" style={{ padding: '6px 12px' }}>Fechar</Button>
+              </div>
+              <div style={{ flex: 1, overflow: 'auto', padding: '16px', backgroundColor: '#f8fafc' }}>
+                <div
+                  dangerouslySetInnerHTML={{ __html: previewHtml }}
+                  style={{ backgroundColor: '#fff', padding: '16px', border: '1px solid #e2e8f0', borderRadius: '8px' }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </Card>
     </div>
   )
