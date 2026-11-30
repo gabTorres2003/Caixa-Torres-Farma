@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Card } from '../../../shared/components/cards/Card'
 import { Table } from '../../../shared/components/tables/Table'
 import { Button } from '../../../shared/components/buttons/Button'
-import { calculateDay } from '../utils/attendance'
+import { calculateDay, getLocalDateStr, getAttendanceStatusLabel } from '../utils/attendance'
 import { Clock, Calendar, Trash2, ArrowRightCircle, ArrowLeftCircle, MessageSquare, ArrowLeftRight, CheckSquare } from 'lucide-react'
 
 const getLocalDateTimeValue = () => {
@@ -84,6 +84,19 @@ export const TimeTracking = ({
   const [selectedMotoboyIds, setSelectedMotoboyIds] = useState([])
   const [obsModal, setObsModal] = useState({ open: false, recordId: null, value: '' })
   const [showPendingModal, setShowPendingModal] = useState(false)
+  const [pendingView, setPendingView] = useState('list')
+  const [pendingMotoboy, setPendingMotoboy] = useState(null)
+  const [pendingDate, setPendingDate] = useState('')
+  const [pendingMissingTypes, setPendingMissingTypes] = useState([])
+  const [pendingMissing, setPendingMissing] = useState(null)
+  const [adjustmentTime, setAdjustmentTime] = useState('')
+  const [adjustmentJustificativa, setAdjustmentJustificativa] = useState('')
+
+  const formatDateBR = (dateString) => {
+    const [y, m, d] = String(dateString).split('-')
+    return `${d}/${m}/${y}`
+  }
+
   const resetManualForm = () => {
     setManualForm({ motoboy_id: '', tipo_registro: 'ENTRADA', registro_time: getLocalDateTimeValue() })
     setEditingManualId(null)
@@ -169,6 +182,63 @@ export const TimeTracking = ({
     const status = hasEntry !== hasExit ? 'REGISTRO_INCOMPLETO' : day.status
     return status ? { id: motoboy.id, nome: motoboy.nome, status } : null
   }).filter(Boolean)
+
+  const pendenciesByMotoboy = motoboys.map((motoboy) => {
+    const byDate = {}
+    timeRecords.filter((record) => record.motoboy_id === motoboy.id).forEach((record) => {
+      const d = getLocalDateStr(record.registro_time)
+      if (!byDate[d]) byDate[d] = []
+      byDate[d].push(record)
+    })
+    const pendencias = Object.entries(byDate).map(([dateString, records]) => {
+      const day = calculateDay({ dateString, records, storedSchedule: motoboy.horario_trabalho })
+      const hasEntry = records.some((record) => record.tipo_registro === 'ENTRADA')
+      const hasExit = records.some((record) => record.tipo_registro === 'SAIDA')
+      const status = hasEntry !== hasExit ? 'REGISTRO_INCOMPLETO' : day.status
+      let missing = []
+      if (status === 'PENDENTE_CONFERENCIA') missing = ['ENTRADA', 'SAIDA']
+      else if (status === 'REGISTRO_INCOMPLETO') missing = hasEntry ? ['SAIDA'] : ['ENTRADA']
+      return { dateString, status, missing }
+    }).filter((p) => p.status === 'PENDENTE_CONFERENCIA' || p.status === 'REGISTRO_INCOMPLETO')
+    return { id: motoboy.id, nome: motoboy.nome, pendencias }
+  }).filter((m) => m.pendencias.length > 0)
+
+  const handleOpenDateOptions = (motoboy, dateString, missingTypes) => {
+    setPendingMotoboy(motoboy)
+    setPendingDate(dateString)
+    setPendingMissingTypes(missingTypes)
+    setPendingMissing(null)
+    setAdjustmentTime('')
+    setAdjustmentJustificativa('')
+    setPendingView('options')
+    setShowPendingModal(true)
+  }
+
+  const handleSaveJustificativa = async () => {
+    const record = timeRecords.find(
+      (r) => r.motoboy_id === pendingMotoboy.id && getLocalDateStr(r.registro_time) === pendingDate
+    )
+    if (record) {
+      await salvarObservacao(record.id, adjustmentJustificativa)
+      alert('Justificativa salva.')
+    } else {
+      alert('Justificativa anotada (sem registro de ponto para vincular).')
+    }
+    setPendingView('list')
+  }
+
+  const handleSaveAdjustment = async () => {
+    if (!adjustmentTime) return alert('Informe a data/hora do ajuste.')
+    const ok = await registrarHorarioManual({
+      motoboy_id: pendingMotoboy.id,
+      tipo_registro: pendingMissing,
+      registro_time: new Date(`${adjustmentTime}:00`).toISOString()
+    })
+    if (ok) {
+      setAdjustmentTime('')
+      setPendingView('list')
+    }
+  }
 
   const columns = [
     { header: 'Data/Hora', render: (row) => new Date(row.registro_time).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) },
@@ -336,36 +406,131 @@ export const TimeTracking = ({
         </div>
       </Card>
 
-      {showPendingModal && attendanceByMotoboy.length > 0 && (
+      {showPendingModal && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div style={{ backgroundColor: '#fff', borderRadius: '12px', padding: '24px', width: '420px', maxWidth: '90vw' }}>
-            <h3 style={{ margin: '0 0 16px', fontSize: '1.1rem', fontWeight: 'bold' }}>Inconsistencias Pendentes</h3>
-            <p style={{ marginBottom: '16px', fontSize: '0.9rem', color: '#475569' }}>
-              Selecione um motoboy para ajustar o horario manualmente.
-            </p>
-            <div style={{ maxHeight: '300px', overflowY: 'auto', marginBottom: '16px', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-              {attendanceByMotoboy.map(({ id, nome, status }) => (
-                <div key={id} style={{ padding: '10px 14px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: '600' }}>{nome}</span>
-                  <span style={{ fontSize: '0.85rem', color: '#92400e', background: '#fffbeb', padding: '2px 8px', borderRadius: '4px' }}>
-                    {status === 'PENDENTE_CONFERENCIA' ? 'pendente de conferencia' : 'registro incompleto'}
-                  </span>
-                  <Button
-                    onClick={() => {
-                      setSelectedMotoboy(id)
-                      setManualForm({ motoboy_id: id, tipo_registro: 'ENTRADA', registro_time: getLocalDateTimeValue() })
-                      setShowPendingModal(false)
-                    }}
-                    style={{ backgroundColor: '#2563eb', border: 'none', padding: '6px 12px', fontSize: '0.85rem' }}
-                  >
-                    Ajustar horario
-                  </Button>
+          <div style={{ backgroundColor: '#fff', borderRadius: '12px', padding: '24px', width: '460px', maxWidth: '92vw' }}>
+            {pendingView === 'list' && (
+              <>
+                <h3 style={{ margin: '0 0 16px', fontSize: '1.1rem', fontWeight: 'bold' }}>Inconsistências Pendentes</h3>
+                <p style={{ marginBottom: '16px', fontSize: '0.9rem', color: '#475569' }}>
+                  Ao lado de cada motoboy há um botão com cada data que precisa de ajuste. Clique na data para justificar ou inserir o ajuste de horário.
+                </p>
+                <div style={{ maxHeight: '340px', overflowY: 'auto', marginBottom: '16px', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                  {pendenciesByMotoboy.map(({ id, nome, pendencias }) => (
+                    <div key={id} style={{ padding: '10px 14px', borderBottom: '1px solid #f1f5f9' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                        <span style={{ fontWeight: '600' }}>{nome}</span>
+                        <span style={{ fontSize: '0.85rem', color: '#92400e', background: '#fffbeb', padding: '2px 8px', borderRadius: '4px' }}>
+                          pendente de conferência
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        {pendencias.map((p) => {
+                          const label = p.status === 'REGISTRO_INCOMPLETO' ? 'registro incompleto' : 'pendente de conferência'
+                          return (
+                            <button
+                              key={p.dateString}
+                              onClick={() => handleOpenDateOptions({ id, nome }, p.dateString, p.missing)}
+                              style={{ padding: '6px 10px', fontSize: '0.8rem', border: '1px solid #d97706', borderRadius: '6px', background: '#fffbeb', color: '#92400e', cursor: 'pointer' }}
+                            >
+                              {formatDateBR(p.dateString)} — {label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <Button onClick={() => setShowPendingModal(false)} variant="secondary" style={{ width: '100%' }}>
-              Fechar
-            </Button>
+                <Button onClick={() => setShowPendingModal(false)} variant="secondary" style={{ width: '100%' }}>
+                  Fechar
+                </Button>
+              </>
+            )}
+
+            {pendingView === 'options' && pendingMotoboy && (
+              <>
+                <button onClick={() => setPendingView('list')} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', marginBottom: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}>
+                  ← Voltar
+                </button>
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 'bold' }}>{pendingMotoboy.nome}</h3>
+                <p style={{ marginBottom: '16px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)} — selecione como deseja resolver esta pendência.</p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+                  <button onClick={() => setPendingView('justify')} style={{ width: '100%', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#fff', color: '#475569', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
+                    📝 Justificar
+                  </button>
+                  <button onClick={() => setPendingView('adjustTimes')} style={{ width: '100%', padding: '10px 14px', border: '1px solid #2563eb', borderRadius: '8px', background: '#eff6ff', color: '#2563eb', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
+                    ⏰ Inserir ajuste de horário
+                  </button>
+                </div>
+                <Button onClick={() => setPendingView('list')} variant="secondary" style={{ width: '100%' }}>
+                  Fechar
+                </Button>
+              </>
+            )}
+
+            {pendingView === 'justify' && pendingMotoboy && (
+              <>
+                <button onClick={() => setPendingView('options')} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', marginBottom: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}>
+                  ← Voltar
+                </button>
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 'bold' }}>Justificar — {pendingMotoboy.nome}</h3>
+                <p style={{ marginBottom: '12px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)}</p>
+                <textarea
+                  className="input-field"
+                  value={adjustmentJustificativa}
+                  onChange={(e) => setAdjustmentJustificativa(e.target.value)}
+                  placeholder="Digite a justificativa..."
+                  rows={3}
+                  style={{ width: '100%', resize: 'vertical', marginBottom: '12px' }}
+                />
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <Button onClick={() => setPendingView('options')} variant="secondary">Cancelar</Button>
+                  <Button onClick={handleSaveJustificativa} style={{ backgroundColor: '#2563eb', border: 'none' }}>Salvar justificativa</Button>
+                </div>
+              </>
+            )}
+
+            {pendingView === 'adjustTimes' && pendingMotoboy && (
+              <>
+                <button onClick={() => setPendingView('options')} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', marginBottom: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}>
+                  ← Voltar
+                </button>
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 'bold' }}>Ajuste de horário — {pendingMotoboy.nome}</h3>
+                <p style={{ marginBottom: '16px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)} — horários faltantes:</p>
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                  {pendingMissingTypes.map((tipo) => (
+                    <button
+                      key={tipo}
+                      onClick={() => { setPendingMissing(tipo); setAdjustmentTime(getLocalDateTimeValue()); setPendingView('adjust') }}
+                      style={{ flex: 1, padding: '10px 14px', border: '1px solid #2563eb', borderRadius: '8px', background: '#eff6ff', color: '#2563eb', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}
+                    >
+                      {tipo === 'ENTRADA' ? 'Entrada' : 'Saída'}
+                    </button>
+                  ))}
+                </div>
+                <Button onClick={() => setPendingView('options')} variant="secondary" style={{ width: '100%' }}>
+                  Voltar
+                </Button>
+              </>
+            )}
+
+            {pendingView === 'adjust' && pendingMotoboy && pendingMissing && (
+              <>
+                <button onClick={() => setPendingView('adjustTimes')} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', marginBottom: '12px', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}>
+                  ← Voltar
+                </button>
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 'bold' }}>Ajustar {pendingMissing === 'ENTRADA' ? 'Entrada' : 'Saída'} — {pendingMotoboy.nome}</h3>
+                <p style={{ marginBottom: '16px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)}</p>
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Data e hora do ajuste</label>
+                  <input type="datetime-local" className="input-field" value={adjustmentTime} onChange={(e) => setAdjustmentTime(e.target.value)} style={{ width: '100%' }} />
+                </div>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <Button onClick={() => setPendingView('adjustTimes')} variant="secondary">Cancelar</Button>
+                  <Button onClick={handleSaveAdjustment} isLoading={isActionLoading} style={{ backgroundColor: '#2563eb', border: 'none' }}>Salvar ajuste</Button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
