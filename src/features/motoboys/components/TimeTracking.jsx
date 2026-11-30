@@ -83,6 +83,7 @@ export const TimeTracking = ({
   })
   const [selectedMotoboyIds, setSelectedMotoboyIds] = useState([])
   const [obsModal, setObsModal] = useState({ open: false, recordId: null, value: '' })
+  const [showPendingModal, setShowPendingModal] = useState(false)
   const resetManualForm = () => {
     setManualForm({ motoboy_id: '', tipo_registro: 'ENTRADA', registro_time: getLocalDateTimeValue() })
     setEditingManualId(null)
@@ -95,44 +96,35 @@ export const TimeTracking = ({
   }
 
   const handleSaveManualTime = async () => {
-    if (!manualForm.motoboy_id || !manualForm.registro_time) {
+    if (!selectedMotoboy || !manualForm.registro_time) {
       return alert('Selecione o motoboy e informe a data/hora do ponto.')
     }
 
-    const payload = {
-      id: editingManualId,
-      motoboy_id: manualForm.motoboy_id,
-      tipo_registro: manualForm.tipo_registro,
-      registro_time: new Date(`${manualForm.registro_time}:00`).toISOString()
-    }
+    // Usuarios comuns so podem inserir novo registro (sem id).
+    // Apenas ADMIN pode editar um registro existente (editingManualId).
+    const payload = isAdmin ? { id: editingManualId } : {}
+    payload.motoboy_id = selectedMotoboy
+    payload.tipo_registro = manualForm.tipo_registro
+    payload.registro_time = new Date(`${manualForm.registro_time}:00`).toISOString()
 
     await registrarHorarioManual(payload)
     resetManualForm()
   }
 
   const handleSaveAbsence = async (tipo = absenceForm.tipoRegistro) => {
-    if (selectedMotoboyIds.length > 0) {
-      if (!absenceForm.dataInicio || !absenceForm.dataFim) {
-        return alert('Informe o periodo da ausencia.')
-      }
-      await registrarAusenciaMulti({
-        motoboyIds: selectedMotoboyIds,
-        tipoRegistro: tipo,
-        dataInicio: absenceForm.dataInicio,
-        dataFim: absenceForm.dataFim
-      })
-      setSelectedMotoboyIds([])
-    } else {
-      if (!absenceForm.motoboyId || !absenceForm.dataInicio || !absenceForm.dataFim) {
-        return alert('Informe o motoboy e o periodo da ausencia.')
-      }
-      await registrarAusencia({
-        motoboyId: absenceForm.motoboyId,
-        tipoRegistro: tipo,
-        dataInicio: absenceForm.dataInicio,
-        dataFim: absenceForm.dataFim
-      })
+    if (selectedMotoboyIds.length === 0) {
+      return alert('Selecione ao menos um motoboy.')
     }
+    if (!absenceForm.dataInicio || !absenceForm.dataFim) {
+      return alert('Informe o periodo da ausencia.')
+    }
+    await registrarAusenciaMulti({
+      motoboyIds: selectedMotoboyIds,
+      tipoRegistro: tipo,
+      dataInicio: absenceForm.dataInicio,
+      dataFim: absenceForm.dataFim
+    })
+    setSelectedMotoboyIds([])
     setAbsenceForm({ motoboyId: '', tipoRegistro: 'FOLGA', dataInicio: '', dataFim: '' })
   }
 
@@ -162,6 +154,10 @@ export const TimeTracking = ({
   }
 
   const attendanceByMotoboy = motoboys.map((motoboy) => {
+    // Finais de semana são presumidos como folga do colaborador;
+    // não sinalizam pendência de conferência nesses dias.
+    const dayOfWeek = new Date(`${dataFiltro}T00:00:00`).getDay()
+    if (dayOfWeek === 0 || dayOfWeek === 6) return null
     const records = timeRecords.filter((record) => record.motoboy_id === motoboy.id)
     const day = calculateDay({
       dateString: dataFiltro,
@@ -229,16 +225,9 @@ export const TimeTracking = ({
           </div>
         </div>
 
-        {isAdmin && <div style={{ marginTop: '20px', padding: '16px', border: '1px solid #dbeafe', borderRadius: '10px', backgroundColor: '#eff6ff' }}>
-          <h4 style={{ margin: '0 0 12px', fontSize: '1rem', fontWeight: 'bold', color: '#1d4ed8' }}>Inserir / Editar Horario Manual</h4>
+        <div style={{ marginTop: '20px', padding: '16px', border: '1px solid #dbeafe', borderRadius: '10px', backgroundColor: '#eff6ff' }}>
+          <h4 style={{ margin: '0 0 12px', fontSize: '1rem', fontWeight: 'bold', color: '#1d4ed8' }}>Inserir Horario Manual</h4>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', alignItems: 'end' }}>
-            <div>
-              <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Motoboy</label>
-              <select className="input-field" value={manualForm.motoboy_id} onChange={(e) => setManualForm({ ...manualForm, motoboy_id: e.target.value })} style={{ width: '100%' }}>
-                <option value="">Selecione...</option>
-                {motoboys.map(m => <option key={m.id} value={m.id}>{m.nome}</option>)}
-              </select>
-            </div>
             <div>
               <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Tipo</label>
               <select className="input-field" value={manualForm.tipo_registro} onChange={(e) => setManualForm({ ...manualForm, tipo_registro: e.target.value })} style={{ width: '100%' }}>
@@ -259,7 +248,7 @@ export const TimeTracking = ({
               )}
             </div>
           </div>
-        </div>}
+        </div>
       </Card>
 
       <Card title="Exceção de escala" icon={ArrowLeftRight}>
@@ -283,13 +272,6 @@ export const TimeTracking = ({
 
               <h4 style={{ margin: '0 0 12px', fontSize: '1rem', fontWeight: 'bold', color: '#1d4ed8' }}>Registrar Ausencia</h4>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', alignItems: 'end' }}>
-                <div>
-                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Motoboy (individual)</label>
-                  <select className="input-field" value={absenceForm.motoboyId} onChange={(e) => setAbsenceForm({ ...absenceForm, motoboyId: e.target.value })} style={{ width: '100%' }}>
-                    <option value="">Selecione (ou marque acima)...</option>
-                    {motoboys.map(m => <option key={m.id} value={m.id}>{m.nome}</option>)}
-                  </select>
-                </div>
                 <div>
                   <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '6px' }}>Data inicial</label>
                   <input type="date" className="input-field" value={absenceForm.dataInicio} onChange={(e) => setAbsenceForm({ ...absenceForm, dataInicio: e.target.value })} style={{ width: '100%' }} />
@@ -332,6 +314,9 @@ export const TimeTracking = ({
                 <li key={id}>{nome}: {status === 'PENDENTE_CONFERENCIA' ? 'pendente de conferência' : 'registro incompleto (entrada ou saída sem par)'}</li>
               ))}
             </ul>
+            <Button onClick={() => setShowPendingModal(true)} style={{ backgroundColor: '#d97706', border: 'none', marginTop: '10px', alignSelf: 'flex-start' }}>
+              Ajustar pendencias
+            </Button>
           </div>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px', flexWrap: 'wrap' }}>
@@ -350,6 +335,40 @@ export const TimeTracking = ({
           <Table columns={columns} data={timeRecords} emptyMessage="Nenhum ponto registrado neste dia." />
         </div>
       </Card>
+
+      {showPendingModal && attendanceByMotoboy.length > 0 && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+          <div style={{ backgroundColor: '#fff', borderRadius: '12px', padding: '24px', width: '420px', maxWidth: '90vw' }}>
+            <h3 style={{ margin: '0 0 16px', fontSize: '1.1rem', fontWeight: 'bold' }}>Inconsistencias Pendentes</h3>
+            <p style={{ marginBottom: '16px', fontSize: '0.9rem', color: '#475569' }}>
+              Selecione um motoboy para ajustar o horario manualmente.
+            </p>
+            <div style={{ maxHeight: '300px', overflowY: 'auto', marginBottom: '16px', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              {attendanceByMotoboy.map(({ id, nome, status }) => (
+                <div key={id} style={{ padding: '10px 14px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: '600' }}>{nome}</span>
+                  <span style={{ fontSize: '0.85rem', color: '#92400e', background: '#fffbeb', padding: '2px 8px', borderRadius: '4px' }}>
+                    {status === 'PENDENTE_CONFERENCIA' ? 'pendente de conferencia' : 'registro incompleto'}
+                  </span>
+                  <Button
+                    onClick={() => {
+                      setSelectedMotoboy(id)
+                      setManualForm({ motoboy_id: id, tipo_registro: 'ENTRADA', registro_time: getLocalDateTimeValue() })
+                      setShowPendingModal(false)
+                    }}
+                    style={{ backgroundColor: '#2563eb', border: 'none', padding: '6px 12px', fontSize: '0.85rem' }}
+                  >
+                    Ajustar horario
+                  </Button>
+                </div>
+              ))}
+            </div>
+            <Button onClick={() => setShowPendingModal(false)} variant="secondary" style={{ width: '100%' }}>
+              Fechar
+            </Button>
+          </div>
+        </div>
+      )}
 
       {obsModal.open && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
