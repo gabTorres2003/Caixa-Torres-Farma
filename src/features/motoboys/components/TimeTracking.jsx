@@ -99,6 +99,28 @@ export const TimeTracking = ({
     return `${d}/${m}/${y}`
   }
 
+  const formatTimeBR = (isoString) => {
+    if (!isoString) return null
+    return new Date(isoString).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  }
+
+  // Marcações de entrada e saída de um motoboy em uma data específica.
+  const getDayMarks = (motoboyId, dateString) => {
+    const dayRecords = timeRecords.filter(
+      (r) => r.motoboy_id === motoboyId && getLocalDateStr(r.registro_time) === dateString
+    )
+    const entradas = dayRecords
+      .filter((r) => r.tipo_registro === 'ENTRADA')
+      .sort((a, b) => new Date(a.registro_time) - new Date(b.registro_time))
+    const saidas = dayRecords
+      .filter((r) => r.tipo_registro === 'SAIDA')
+      .sort((a, b) => new Date(a.registro_time) - new Date(b.registro_time))
+    return {
+      entrada: entradas.length > 0 ? formatTimeBR(entradas[0].registro_time) : null,
+      saida: saidas.length > 0 ? formatTimeBR(saidas[saidas.length - 1].registro_time) : null,
+    }
+  }
+
   const resetManualForm = () => {
     setManualForm({ motoboy_id: '', tipo_registro: 'ENTRADA', registro_time: getLocalDateTimeValue() })
     setEditingManualId(null)
@@ -467,7 +489,20 @@ export const TimeTracking = ({
                   ← Voltar
                 </button>
                 <h3 style={{ margin: '0 0 8px', fontSize: '1.1rem', fontWeight: 'bold' }}>{pendingMotoboy.nome}</h3>
-                <p style={{ marginBottom: '16px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)} — selecione como deseja resolver esta pendência.</p>
+                <p style={{ marginBottom: '12px', fontSize: '0.9rem', color: '#475569' }}>{formatDateBR(pendingDate)} — selecione como deseja resolver esta pendência.</p>
+                <div style={{ marginBottom: '16px', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#f8fafc' }}>
+                  <p style={{ margin: '0 0 8px', fontSize: '0.85rem', fontWeight: 'bold', color: '#475569' }}>Marcações do dia</p>
+                  <div style={{ display: 'flex', gap: '16px' }}>
+                    <div>
+                      <span style={{ display: 'block', fontSize: '0.8rem', color: '#64748b', marginBottom: '2px' }}>Entrada</span>
+                      <span style={{ fontWeight: '600' }}>{(getDayMarks(pendingMotoboy.id, pendingDate).entrada || 'Não registrada')}</span>
+                    </div>
+                    <div>
+                      <span style={{ display: 'block', fontSize: '0.8rem', color: '#64748b', marginBottom: '2px' }}>Saída</span>
+                      <span style={{ fontWeight: '600' }}>{(getDayMarks(pendingMotoboy.id, pendingDate).saida || 'Não registrada')}</span>
+                    </div>
+                  </div>
+                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
                   <button onClick={() => setPendingView('justify')} style={{ width: '100%', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#fff', color: '#475569', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
                     📝 Justificar

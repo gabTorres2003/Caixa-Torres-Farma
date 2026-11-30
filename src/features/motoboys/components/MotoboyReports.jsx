@@ -19,6 +19,8 @@ export const MotoboyReports = ({ user, motoboys }) => {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewPdfUrl, setPreviewPdfUrl] = useState(null)
   const [previewPdfLoading, setPreviewPdfLoading] = useState(false)
+  const [previewSaldoOpen, setPreviewSaldoOpen] = useState(false)
+  const [previewSaldoHtml, setPreviewSaldoHtml] = useState('')
   const [saldoTotalMes, setSaldoTotalMes] = useState(0)
   const [previewHtml, setPreviewHtml] = useState('')
 
@@ -336,21 +338,8 @@ export const MotoboyReports = ({ user, motoboys }) => {
       alert('Carregue a folha de ponto antes de visualizar o saldo.')
       return
     }
-    const janela = window.open('', '_blank', 'width=800,height=600')
-    if (!janela) {
-      alert('Não foi possível abrir a folha para impressão. Permita pop-ups para este site e tente novamente.')
-      return
-    }
-    janela.document.open()
-    janela.document.write(gerarConteudoPDF())
-    janela.document.close()
-    janela.focus()
-    janela.onload = () => {
-      janela.print()
-    }
-    janela.onafterprint = () => {
-      janela.close()
-    }
+    setPreviewSaldoHtml(gerarConteudoPDF())
+    setPreviewSaldoOpen(true)
   }
 
   const handleExportPdfSaldoHoras = async () => {
@@ -421,7 +410,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
                   <Button onClick={handleExportPdfSaldoHoras} isLoading={isExportingPdf} icon={Download} style={{ backgroundColor: '#7c3aed', border: 'none', fontSize: '0.8rem', padding: '6px 10px' }}>Exportar PDF</Button>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <Button onClick={handleOpenPreview} isLoading={previewPdfLoading} icon={FileText} style={{ backgroundColor: '#2563eb', border: 'none' }}>Prévia na tela</Button>
+                  <Button onClick={handleOpenPreview} isLoading={previewPdfLoading} icon={FileText} style={{ backgroundColor: '#2563eb', border: 'none' }}>Prévia do Espelho</Button>
                   <Button onClick={handleExportPdfPrevia} isLoading={isExportingPdf} icon={Download} style={{ backgroundColor: '#7c3aed', border: 'none', fontSize: '0.8rem', padding: '6px 10px' }}>Exportar PDF</Button>
                 </div>
               </div>
@@ -434,7 +423,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
 
         {previewOpen && (
           <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-            <div style={{ backgroundColor: '#fff', borderRadius: '12px', width: '90vw', maxWidth: '960px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ backgroundColor: '#fff', borderRadius: '12px', width: '100%', maxWidth: '1200px', maxHeight: '95vh', display: 'flex', flexDirection: 'column' }}>
               <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <strong style={{ fontSize: '1rem', color: '#0f172a' }}>Prévia da Folha de Ponto (PDF para assinatura)</strong>
                 <Button onClick={() => { setPreviewOpen(false); if (previewPdfUrl) URL.revokeObjectURL(previewPdfUrl) }} variant="secondary" style={{ padding: '6px 12px' }}>Fechar</Button>
@@ -447,10 +436,27 @@ export const MotoboyReports = ({ user, motoboys }) => {
                     src={previewPdfUrl}
                     type="application/pdf"
                     width="100%"
-                    height="100%"
+                    height="72vh"
                     style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px' }}
                   />
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {previewSaldoOpen && (
+          <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+            <div style={{ backgroundColor: '#fff', borderRadius: '12px', width: '100%', maxWidth: '1000px', maxHeight: '95vh', display: 'flex', flexDirection: 'column' }}>
+              <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '1rem', color: '#0f172a' }}>Saldo de Horas — Folha de Ponto</strong>
+                <Button onClick={() => setPreviewSaldoOpen(false)} variant="secondary" style={{ padding: '6px 12px' }}>Fechar</Button>
+              </div>
+              <div style={{ flex: 1, overflow: 'auto', padding: '16px', backgroundColor: '#f8fafc', display: 'flex', justifyContent: 'center' }}>
+                <div
+                  dangerouslySetInnerHTML={{ __html: previewSaldoHtml }}
+                  style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '20px', width: '100%', maxWidth: '210mm', boxSizing: 'border-box' }}
+                />
               </div>
             </div>
           </div>
