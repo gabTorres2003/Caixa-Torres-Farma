@@ -33,3 +33,6 @@ dist-ssr
 build/
 out/
 tsconfig.tsbuildinfo
+
+# Configuração local do Claude Code
+.claude/

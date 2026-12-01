@@ -30,13 +30,17 @@ export const SupabaseMotoboyRepository = {
 
   // === REGISTRO DE PONTO (TIME TRACKING) ===
   async getTimeTracking(storeId, startDate, endDate) {
+    // Filtra pela data do ponto (registro_time), não pela data de criação do lançamento:
+    // um ajuste feito hoje para um dia anterior precisa aparecer no mês desse dia.
+    // created_at só vale para linhas antigas sem registro_time.
+    const start = `${startDate}T00:00:00-03:00`
+    const end = `${endDate}T23:59:59-03:00`
     const { data, error } = await supabase
       .from('motoboy_time_tracking')
       .select('*, motoboys(nome), users:registered_by(nome)')
       .eq('store_id', storeId)
-      .gte('created_at', `${startDate}T00:00:00-03:00`)
-      .lte('created_at', `${endDate}T23:59:59-03:00`)
-      .order('created_at', { ascending: false })
+      .or(`and(registro_time.gte.${start},registro_time.lte.${end}),and(registro_time.is.null,created_at.gte.${start},created_at.lte.${end})`)
+      .order('registro_time', { ascending: false })
     if (error) throw error
     return (data || []).map(r => ({
       ...r,

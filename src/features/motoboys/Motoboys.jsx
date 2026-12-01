@@ -6,6 +6,7 @@ import { TimeTracking } from './components/TimeTracking'
 import { MotoboyReports } from './components/MotoboyReports'
 import { MotoboyPayrollReport } from './components/MotoboyPayrollReport'
 import { MotoboyGeneralReport } from './components/MotoboyGeneralReport'
+import { MessageDialogHost } from './components/MessageDialog'
 import { Button } from '../../shared/components/buttons/Button'
 import { Modal } from '../../shared/components/modals/Modal'
 import { FormInput } from '../../shared/components/forms/FormInput'
@@ -218,6 +219,7 @@ export const Motoboys = () => {
         </form>
       </Modal>
 
+      <MessageDialogHost />
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { SupabaseMotoboyRepository } from '../../infrastructure/supabase/repositories/SupabaseMotoboyRepository'
+import { showSuccessDialog, showConfirmDialog } from '../../features/motoboys/components/MessageDialog'
 
 // Intervalo do mês da data filtrada; null quando a data está vazia ou incompleta.
 const getMonthRange = (dateString) => {
@@ -80,15 +81,15 @@ export const useMotoboys = (user, dataFiltro) => {
     try {
       if (editingId) {
         await SupabaseMotoboyRepository.updateMotoboy(editingId, payload)
-        alert('Cadastro atualizado com sucesso!')
+        await showSuccessDialog('Cadastro atualizado com sucesso!')
       } else {
         await SupabaseMotoboyRepository.addMotoboy({ ...payload, store_id: user.store_id })
-        alert('Motoboy cadastrado com sucesso!')
+        await showSuccessDialog('Motoboy cadastrado com sucesso!')
       }
       await carregarDados()
       return true
     } catch (err) {
-      alert('Erro ao salvar motoboy: ' + err.message)
+      await showSuccessDialog('Erro ao salvar motoboy: ' + err.message, { title: 'Erro' })
       return false
     } finally {
       setIsActionLoading(false)
@@ -96,13 +97,13 @@ export const useMotoboys = (user, dataFiltro) => {
   }
 
   const excluirMotoboy = async (id) => {
-    if(!window.confirm("Deseja excluir este motoboy? O histórico dele será mantido.")) return;
+    if (!(await showConfirmDialog('Deseja excluir este motoboy? O histórico dele será mantido.', { danger: true, confirmLabel: 'Excluir' }))) return
     setIsActionLoading(true)
     try {
       await SupabaseMotoboyRepository.deleteMotoboy(id)
       await carregarDados()
     } catch (err) {
-      alert('Erro ao excluir motoboy: ' + err.message)
+      await showSuccessDialog('Erro ao excluir motoboy: ' + err.message, { title: 'Erro' })
     } finally {
       setIsActionLoading(false)
     }
@@ -111,7 +112,7 @@ export const useMotoboys = (user, dataFiltro) => {
   // === REGISTRO DE PONTO MANUAL E AUSÊNCIAS ===
   const registrarHorarioManual = async ({ id, motoboy_id, tipo_registro, registro_time }) => {
     if (id && !isAdmin) {
-      alert('Somente ADMIN pode corrigir registros de ponto.')
+      await showSuccessDialog('Somente ADMIN pode corrigir registros de ponto.', { title: 'Atenção' })
       return false
     }
     setIsActionLoading(true)
@@ -126,15 +127,15 @@ export const useMotoboys = (user, dataFiltro) => {
 
       if (id) {
         await SupabaseMotoboyRepository.updateTimeRecord(id, payload)
-        alert('Registro manual atualizado com sucesso!')
+        await showSuccessDialog('Registro manual atualizado com sucesso!')
       } else {
         await SupabaseMotoboyRepository.registerTime(payload)
-        alert('Registro manual inserido com sucesso!')
+        await showSuccessDialog('Registro manual inserido com sucesso!')
       }
       await refreshTimeRecords()
       return true
     } catch (err) {
-      alert('Erro ao salvar horário manual: ' + err.message)
+      await showSuccessDialog('Erro ao salvar horário manual: ' + err.message, { title: 'Erro' })
       return false
     } finally {
       setIsActionLoading(false)
@@ -167,10 +168,10 @@ export const useMotoboys = (user, dataFiltro) => {
 
       await SupabaseMotoboyRepository.registerTimeBulk(dias)
       await refreshTimeRecords()
-      alert(`${tipoRegistro} registrado com sucesso!`)
+      await showSuccessDialog(`${tipoRegistro} registrado com sucesso!`)
       return true
     } catch (err) {
-      alert('Erro ao registrar ausência: ' + err.message)
+      await showSuccessDialog('Erro ao registrar ausência: ' + err.message, { title: 'Erro' })
       return false
     } finally {
       setIsActionLoading(false)
@@ -187,10 +188,10 @@ export const useMotoboys = (user, dataFiltro) => {
         registered_by: user.id
       })
       await refreshTimeRecords()
-      alert(`Ponto de ${tipoRegistro} registrado com sucesso!`)
+      await showSuccessDialog(`Ponto de ${tipoRegistro} registrado com sucesso!`)
       return true
     } catch (err) {
-      alert('Erro ao registrar ponto: ' + err.message)
+      await showSuccessDialog('Erro ao registrar ponto: ' + err.message, { title: 'Erro' })
       return false
     } finally {
       setIsActionLoading(false)
@@ -199,7 +200,7 @@ export const useMotoboys = (user, dataFiltro) => {
 
   const salvarObservacao = async (id, observacoes) => {
     if (!isAdmin) {
-      alert('Somente ADMIN pode alterar dados de registros de ponto.')
+      await showSuccessDialog('Somente ADMIN pode alterar dados de registros de ponto.', { title: 'Atenção' })
       return false
     }
     setIsActionLoading(true)
@@ -208,7 +209,7 @@ export const useMotoboys = (user, dataFiltro) => {
       await refreshTimeRecords()
       return true
     } catch (err) {
-      alert('Erro ao salvar observacao: ' + err.message)
+      await showSuccessDialog('Erro ao salvar observacao: ' + err.message, { title: 'Erro' })
       return false
     } finally {
       setIsActionLoading(false)
@@ -219,16 +220,16 @@ export const useMotoboys = (user, dataFiltro) => {
     // O schema atual não possui entidade para exceção temporal de escala.
     // Não reatribui batidas nem grava em observacoes, que não modela reversão.
     if (!motoboyIds || motoboyIds.length < 2) {
-      alert('Selecione pelo menos 2 motoboys para a troca.')
+      await showSuccessDialog('Selecione pelo menos 2 motoboys para a troca.', { title: 'Atenção' })
       return false
     }
     const start = new Date(`${dataInicio}T00:00:00`)
     const end = new Date(`${dataFim}T00:00:00`)
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
-      alert('Periodo invalido.')
+      await showSuccessDialog('Periodo invalido.', { title: 'Atenção' })
       return false
     }
-    alert('A troca não foi registrada: o schema atual não possui estrutura para persistir uma exceção temporal de escala com reversão.')
+    await showSuccessDialog('A troca não foi registrada: o schema atual não possui estrutura para persistir uma exceção temporal de escala com reversão.', { title: 'Atenção' })
     return false
   }
 
@@ -260,10 +261,10 @@ export const useMotoboys = (user, dataFiltro) => {
 
       await SupabaseMotoboyRepository.registerTimeBulk(todosRegistros)
       await refreshTimeRecords()
-      alert(`${tipoRegistro} registrado para ${motoboyIds.length} motoboys com sucesso!`)
+      await showSuccessDialog(`${tipoRegistro} registrado para ${motoboyIds.length} motoboys com sucesso!`)
       return true
     } catch (err) {
-      alert('Erro ao registrar ausencia: ' + err.message)
+      await showSuccessDialog('Erro ao registrar ausencia: ' + err.message, { title: 'Erro' })
       return false
     } finally {
       setIsActionLoading(false)
@@ -272,16 +273,16 @@ export const useMotoboys = (user, dataFiltro) => {
 
   const excluirPonto = async (id) => {
     if (!isAdmin) {
-      alert('Somente ADMIN pode excluir registros de ponto.')
+      await showSuccessDialog('Somente ADMIN pode excluir registros de ponto.', { title: 'Atenção' })
       return
     }
-    if(!window.confirm("Deseja mesmo excluir este registro de ponto?")) return;
+    if (!(await showConfirmDialog('Deseja mesmo excluir este registro de ponto?', { danger: true, confirmLabel: 'Excluir' }))) return
     setIsActionLoading(true)
     try {
       await SupabaseMotoboyRepository.deleteTimeRecord(id)
       await refreshTimeRecords()
     } catch (err) {
-      alert('Erro ao excluir registro de ponto: ' + err.message)
+      await showSuccessDialog('Erro ao excluir registro de ponto: ' + err.message, { title: 'Erro' })
     } finally {
       setIsActionLoading(false)
     }
@@ -297,10 +298,10 @@ export const useMotoboys = (user, dataFiltro) => {
       }
       await SupabaseMotoboyRepository.createRoute(routePayload, deliveries)
       await carregarDados()
-      alert('Rota cadastrada com sucesso!')
+      await showSuccessDialog('Rota cadastrada com sucesso!')
       return true
     } catch (err) {
-      alert('Erro ao cadastrar rota: ' + err.message)
+      await showSuccessDialog('Erro ao cadastrar rota: ' + err.message, { title: 'Erro' })
       return false
     } finally {
       setIsActionLoading(false)
@@ -313,12 +314,12 @@ export const useMotoboys = (user, dataFiltro) => {
       const payload = { status: novoStatus }
       if (novoStatus === 'EM_ROTA') payload.departure_time = new Date().toISOString()
       if (novoStatus === 'CONCLUIDA') payload.return_time = new Date().toISOString()
-      
+
       await SupabaseMotoboyRepository.updateRouteStatus(routeId, payload)
       await carregarDados()
       return true
     } catch (err) {
-      alert('Erro ao atualizar rota: ' + err.message)
+      await showSuccessDialog('Erro ao atualizar rota: ' + err.message, { title: 'Erro' })
       return false
     } finally {
       setIsActionLoading(false)
@@ -326,21 +327,21 @@ export const useMotoboys = (user, dataFiltro) => {
   }
 
   const excluirRota = async (id) => {
-     if(!window.confirm("Deseja mesmo apagar esta rota? As entregas vinculadas também serão removidas.")) return;
-     setIsActionLoading(true)
-     try {
-       await SupabaseMotoboyRepository.deleteRoute(id)
-       await carregarDados()
-     } catch (err) {
-       alert('Erro ao excluir rota: ' + err.message)
-     } finally {
-       setIsActionLoading(false)
-     }
+    if (!(await showConfirmDialog('Deseja mesmo apagar esta rota? As entregas vinculadas também serão removidas.', { danger: true, confirmLabel: 'Apagar' }))) return
+    setIsActionLoading(true)
+    try {
+      await SupabaseMotoboyRepository.deleteRoute(id)
+      await carregarDados()
+    } catch (err) {
+      await showSuccessDialog('Erro ao excluir rota: ' + err.message, { title: 'Erro' })
+    } finally {
+      setIsActionLoading(false)
+    }
   }
 
   return {
     motoboys, timeRecords, routes, isPageLoading, isActionLoading, isRefreshing, refreshTimeRecords,
-    carregarDados, registrarPonto, registrarHorarioManual, registrarAusencia, excluirPonto, cadastrarRota, atualizarStatusRota, excluirRota, 
+    carregarDados, registrarPonto, registrarHorarioManual, registrarAusencia, excluirPonto, cadastrarRota, atualizarStatusRota, excluirRota,
     salvarMotoboy, excluirMotoboy, salvarObservacao, registrarTrocaTurno, registrarAusenciaMulti
   }
 }

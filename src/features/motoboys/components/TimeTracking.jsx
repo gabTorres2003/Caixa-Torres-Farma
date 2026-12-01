@@ -1,8 +1,9 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Card } from '../../../shared/components/cards/Card'
 import { Table } from '../../../shared/components/tables/Table'
 import { Button } from '../../../shared/components/buttons/Button'
-import { calculateDay, getLocalDateStr, canJustify } from '../utils/attendance'
+import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
+import { calculateDay, getLocalDateStr, canJustify, canMarkHoliday, buildHolidayMark, removeHolidayMark, hasHolidayMark, PENDENTE_AJUSTE_FERIADO } from '../utils/attendance'
 import { ErrorDialog } from './ErrorDialog'
 import { DateFilterInput } from './DateFilterInput'
 import { Clock, Calendar, Trash2, ArrowRightCircle, ArrowLeftCircle, MessageSquare, ArrowLeftRight, CheckSquare } from 'lucide-react'
@@ -56,6 +57,12 @@ const getMonthStartStr = () => {
   return new Date(d.getTime() - tzOffset).toISOString().split('T')[0]
 }
 
+const rotuloPendencia = (status) => {
+  if (status === 'REGISTRO_INCOMPLETO') return 'registro incompleto'
+  if (status === PENDENTE_AJUSTE_FERIADO) return 'feriado, pendente de ajuste'
+  return 'pendente de conferência'
+}
+
 export const TimeTracking = ({
   motoboys,
   timeRecords,
@@ -92,13 +99,38 @@ export const TimeTracking = ({
   const [pendingDate, setPendingDate] = useState('')
   const [pendingMissingTypes, setPendingMissingTypes] = useState([])
   const [pendingMissing, setPendingMissing] = useState(null)
+  const [pendingStatus, setPendingStatus] = useState(null)
   const [adjustmentTime, setAdjustmentTime] = useState('')
   const [adjustmentJustificativa, setAdjustmentJustificativa] = useState('')
   const [justificativaTipo, setJustificativaTipo] = useState('FOLGA')
   const [tipoFiltro, setTipoFiltro] = useState('todos')
   const [motoboyFiltro, setMotoboyFiltro] = useState('todos')
   const [ordenacao, setOrdenacao] = useState('data-desc')
+  const [modoVisao, setModoVisao] = useState('dia')
+  const [gradeInicio, setGradeInicio] = useState(() => `${dataFiltro.slice(0, 7)}-01`)
+  const [gradeFim, setGradeFim] = useState(dataFiltro)
+  const [feriados, setFeriados] = useState([])
+  const [feriadosErro, setFeriadosErro] = useState(false)
   const [errorDialog, setErrorDialog] = useState(null)
+
+  // Feriados do mês carregado, da mesma fonte que o espelho usa (integração do Balcão).
+  useEffect(() => {
+    let cancelled = false
+    const [year, month] = dataFiltro.split('-')
+    const lastDay = new Date(Number(year), Number(month), 0).getDate()
+    BalcaoHolidayRepository.getSchedules(`${year}-${month}-01`, `${year}-${month}-${String(lastDay).padStart(2, '0')}`)
+      .then((data) => {
+        if (cancelled) return
+        setFeriados(data || [])
+        setFeriadosErro(false)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setFeriados([])
+        setFeriadosErro(true)
+      })
+    return () => { cancelled = true }
+  }, [dataFiltro])
 
   const showError = (message, title = 'Não foi possível continuar') => setErrorDialog({ title, message })
 
@@ -186,12 +218,18 @@ export const TimeTracking = ({
   }
 
   const handleOpenObs = (row) => {
-    setObsModal({ open: true, recordId: row.id, value: row.observacoes || '' })
+    setObsModal({ open: true, recordId: row.id, value: row.observacoes || '', hasHoliday: hasHolidayMark([row]), removeHoliday: false })
   }
 
   const handleSaveObs = async () => {
-    const ok = await salvarObservacao(obsModal.recordId, obsModal.value)
-    if (ok) setObsModal({ open: false, recordId: null, value: '' })
+    // A marcação FERIADO só sai pelo checkbox; editar o texto não pode apagá-la sem querer.
+    let texto = obsModal.value
+    if (obsModal.hasHoliday) {
+      if (obsModal.removeHoliday) texto = removeHolidayMark(texto) ?? ''
+      else if (!hasHolidayMark([{ observacoes: texto }])) texto = buildHolidayMark(texto)
+    }
+    const ok = await salvarObservacao(obsModal.recordId, texto)
+    if (ok) setObsModal({ open: false, recordId: null, value: '', hasHoliday: false, removeHoliday: false })
   }
 
   const toggleMotoboySelection = (motoboyId) => {
@@ -208,15 +246,21 @@ export const TimeTracking = ({
       byDate[d].push(record)
     })
     const pendencias = Object.entries(byDate).map(([dateString, records]) => {
-      const day = calculateDay({ dateString, records, storedSchedule: motoboy.horario_trabalho })
+      // Mesma regra do espelho: feriado passado ao calculateDay e o status vem dele.
+      const holiday = feriados.find((item) => item.data === dateString)
+      const holidayForMotoboy = holiday
+        ? { ...holiday, motoboyId: motoboy.id, works: holiday.works(motoboy.id) }
+        : null
+      const day = calculateDay({ dateString, records, storedSchedule: motoboy.horario_trabalho, holiday: holidayForMotoboy })
       const hasEntry = records.some((record) => record.tipo_registro === 'ENTRADA')
       const hasExit = records.some((record) => record.tipo_registro === 'SAIDA')
-      const status = hasEntry !== hasExit ? 'REGISTRO_INCOMPLETO' : day.status
+      const status = day.status
       let missing = []
       if (status === 'PENDENTE_CONFERENCIA') missing = ['ENTRADA', 'SAIDA']
       else if (status === 'REGISTRO_INCOMPLETO') missing = hasEntry ? ['SAIDA'] : ['ENTRADA']
+      else if (status === PENDENTE_AJUSTE_FERIADO) missing = hasEntry && hasExit ? [] : [hasEntry ? 'SAIDA' : 'ENTRADA']
       return { dateString, status, missing }
-    }).filter(Boolean).filter((p) => p.status === 'PENDENTE_CONFERENCIA' || p.status === 'REGISTRO_INCOMPLETO')
+    }).filter(Boolean).filter((p) => p.status === 'PENDENTE_CONFERENCIA' || p.status === 'REGISTRO_INCOMPLETO' || p.status === PENDENTE_AJUSTE_FERIADO)
     return { id: motoboy.id, nome: motoboy.nome, pendencias }
   }).filter((m) => m.pendencias.length > 0)
 
@@ -233,10 +277,46 @@ export const TimeTracking = ({
     return porData(b, a)
   })
 
-  const handleOpenDateOptions = (motoboy, dateString, missingTypes) => {
+  // Grade A–B: usa o mesmo timeRecords (mês carregado) e as mesmas pendências do painel,
+  // filtrados pelo intervalo. Não consulta o banco.
+  const gradeMes = dataFiltro.slice(0, 7)
+  const gradeDatasValidas = Boolean(gradeInicio && gradeFim) && gradeInicio <= gradeFim
+  const gradeNoMesCarregado = gradeInicio.startsWith(gradeMes) && gradeFim.startsWith(gradeMes)
+  const gradeAtiva = gradeDatasValidas && gradeNoMesCarregado
+  const dentroDoPeriodo = (dateString) => dateString >= gradeInicio && dateString <= gradeFim
+  const gradeRegistros = gradeAtiva
+    ? timeRecords.filter((r) => dentroDoPeriodo(getLocalDateStr(r.registro_time))).sort(porData)
+    : []
+  const gradePendencias = gradeAtiva
+    ? pendenciesByMotoboy
+      .map(({ id, nome, pendencias }) => ({
+        id,
+        nome,
+        pendencias: pendencias
+          .filter((p) => dentroDoPeriodo(p.dateString))
+          .sort((a, b) => a.dateString.localeCompare(b.dateString))
+      }))
+      .filter((m) => m.pendencias.length > 0)
+    : []
+  const totalGradePendencias = gradePendencias.reduce((soma, m) => soma + m.pendencias.length, 0)
+  const formatMesBR = (yyyyMm) => {
+    const [y, m] = yyyyMm.split('-')
+    return `${m}/${y}`
+  }
+
+  const gradeColumns = [
+    { header: 'Data', render: (row) => formatDateBR(getLocalDateStr(row.registro_time)) },
+    { header: 'Hora', render: (row) => formatTimeBR(row.registro_time) },
+    { header: 'Motoboy', render: (row) => <strong style={{ color: 'var(--color-text-main)' }}>{row.motoboys?.nome}</strong> },
+    { header: 'Tipo', render: (row) => <span className={`mtb-badge mtb-badge--${row.tipo_registro}`}>{getTipoLabel(row.tipo_registro)}</span> },
+    { header: 'Registrado por', render: (row) => <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>{row.users?.nome}</span> }
+  ]
+
+  const handleOpenDateOptions = (motoboy, dateString, missingTypes, status) => {
     setPendingMotoboy(motoboy)
     setPendingDate(dateString)
     setPendingMissingTypes(missingTypes)
+    setPendingStatus(status)
     setPendingMissing(null)
     setAdjustmentTime('')
     setAdjustmentJustificativa('')
@@ -263,6 +343,25 @@ export const TimeTracking = ({
     })
     if (!ok) return
     setJustificativaTipo('FOLGA')
+    setPendingView('list')
+  }
+
+  const handleMarkHoliday = async () => {
+    // Validação de apoio à tela (attendance.js); a gravação usa salvarObservacao, como as demais marcações.
+    const holiday = feriados.find((item) => item.data === pendingDate)
+    const holidayForMotoboy = holiday
+      ? { ...holiday, motoboyId: pendingMotoboy.id, works: holiday.works(pendingMotoboy.id) }
+      : null
+    const check = canMarkHoliday({ motoboyId: pendingMotoboy.id, date: pendingDate, records: timeRecords, holiday: holidayForMotoboy })
+    if (!check.ok) return showError(check.reason, 'Marcação não permitida')
+    const primeiroPonto = timeRecords
+      .filter((r) => r.motoboy_id === pendingMotoboy.id
+        && getLocalDateStr(r.registro_time) === pendingDate
+        && (r.tipo_registro === 'ENTRADA' || r.tipo_registro === 'SAIDA'))
+      .sort(porData)[0]
+    if (!primeiroPonto) return showError('Não há ponto neste dia para marcar como feriado.')
+    const ok = await salvarObservacao(primeiroPonto.id, buildHolidayMark(primeiroPonto.observacoes))
+    if (!ok) return
     setPendingView('list')
   }
 
@@ -419,6 +518,15 @@ export const TimeTracking = ({
             </Button>
           </div>
         )}
+        {feriadosErro && (
+          <p className="mtb-aviso" role="status">Não foi possível carregar os feriados. Pendências em feriado podem não seguir a regra de feriado.</p>
+        )}
+        <div className="mtb-modo" role="group" aria-label="Modo de visualização">
+          <button type="button" className="mtb-chip" aria-pressed={modoVisao === 'dia'} onClick={() => setModoVisao('dia')}>Por dia</button>
+          <button type="button" className="mtb-chip" aria-pressed={modoVisao === 'grade'} onClick={() => setModoVisao('grade')}>Grade entre datas</button>
+        </div>
+
+        {modoVisao === 'dia' && (<>
         <div className="mtb-toolbar">
           <div className="mtb-chips" role="group" aria-label="Atalhos de data">
             {[['Hoje', getTodayStr()], ['Ontem', getYesterdayStr()], ['Início da semana', getWeekStartStr()], ['Início do mês', getMonthStartStr()]].map(([label, value]) => (
@@ -463,6 +571,64 @@ export const TimeTracking = ({
         <div style={{ overflowX: 'auto' }}>
           <Table columns={columns} data={filteredRecords} emptyMessage="Nenhum registro para os filtros escolhidos." />
         </div>
+        </>)}
+
+        {modoVisao === 'grade' && (<>
+          <div className="mtb-toolbar">
+            <label className="mtb-field">
+              <span>De (dia A)</span>
+              <input type="date" className="input-field" value={gradeInicio} onChange={(e) => setGradeInicio(e.target.value)} />
+            </label>
+            <label className="mtb-field">
+              <span>Até (dia B)</span>
+              <input type="date" className="input-field" value={gradeFim} onChange={(e) => setGradeFim(e.target.value)} />
+            </label>
+          </div>
+
+          {!gradeDatasValidas && (
+            <p className="mtb-aviso" role="status">Informe as duas datas. A data inicial não pode ser depois da final.</p>
+          )}
+          {gradeDatasValidas && !gradeNoMesCarregado && (
+            <p className="mtb-aviso" role="status">
+              A grade usa os dados do mês {formatMesBR(gradeMes)} carregados na tela. Escolha datas desse mês; para ver outro mês, use a visão "Por dia" e selecione uma data dele.
+            </p>
+          )}
+
+          {gradeAtiva && (
+            <>
+              <div className="mtb-grade-pendencias" role="region" aria-label="Ajustes pendentes do período">
+                <strong>Ajustes pendentes no período: {totalGradePendencias}</strong>
+                {gradePendencias.length === 0 && (
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: '#166534' }}>
+                    Nenhuma pendência entre {formatDateBR(gradeInicio)} e {formatDateBR(gradeFim)}.
+                  </p>
+                )}
+                {gradePendencias.map(({ id, nome, pendencias }) => (
+                  <div key={id} className="mtb-pendencia-linha">
+                    <span>{nome}</span>
+                    {pendencias.map((p) => (
+                      <button
+                        key={p.dateString}
+                        type="button"
+                        className="mtb-pendencia-btn"
+                        onClick={() => handleOpenDateOptions({ id, nome }, p.dateString, p.missing, p.status)}
+                      >
+                        {formatDateBR(p.dateString)} — {rotuloPendencia(p.status)}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              <p className="mtb-count" aria-live="polite">
+                {gradeRegistros.length} registro(s) de {formatDateBR(gradeInicio)} a {formatDateBR(gradeFim)}
+              </p>
+              <div style={{ overflowX: 'auto' }}>
+                <Table columns={gradeColumns} data={gradeRegistros} emptyMessage="Nenhum registro no período." />
+              </div>
+            </>
+          )}
+        </>)}
       </Card>
 
       {showPendingModal && (
@@ -484,11 +650,11 @@ export const TimeTracking = ({
                       </div>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         {[...pendencias].sort((a, b) => a.dateString.localeCompare(b.dateString)).map((p) => {
-                          const label = p.status === 'REGISTRO_INCOMPLETO' ? 'registro incompleto' : 'pendente de conferência'
+                          const label = rotuloPendencia(p.status)
                           return (
                             <button
                               key={p.dateString}
-                              onClick={() => handleOpenDateOptions({ id, nome }, p.dateString, p.missing)}
+                              onClick={() => handleOpenDateOptions({ id, nome }, p.dateString, p.missing, p.status)}
                               style={{ padding: '6px 10px', fontSize: '0.8rem', border: '1px solid #d97706', borderRadius: '6px', background: '#fffbeb', color: '#92400e', cursor: 'pointer' }}
                             >
                               {formatDateBR(p.dateString)} — {label}
@@ -525,13 +691,25 @@ export const TimeTracking = ({
                     </div>
                   </div>
                 </div>
+                {pendingStatus === PENDENTE_AJUSTE_FERIADO && (
+                  <p style={{ marginBottom: '12px', fontSize: '0.85rem', color: '#92400e' }}>
+                    Feriado sem escala: as horas já contam como escalado (08:00–20:00). Marcar o feriado encerra a pendência.
+                  </p>
+                )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
                   <button onClick={() => setPendingView('justify')} style={{ width: '100%', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#fff', color: '#475569', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
                     📝 Justificar
                   </button>
-                  <button onClick={() => setPendingView('adjustTimes')} style={{ width: '100%', padding: '10px 14px', border: '1px solid #2563eb', borderRadius: '8px', background: '#eff6ff', color: '#2563eb', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
-                    ⏰ Inserir ajuste de horário
-                  </button>
+                  {isAdmin && pendingStatus === PENDENTE_AJUSTE_FERIADO && (
+                    <button onClick={handleMarkHoliday} disabled={isActionLoading} style={{ width: '100%', padding: '10px 14px', border: '1px solid #16a34a', borderRadius: '8px', background: '#f0fdf4', color: '#166534', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
+                      🎉 Marcar que houve feriado
+                    </button>
+                  )}
+                  {pendingMissingTypes.length > 0 && (
+                    <button onClick={() => setPendingView('adjustTimes')} style={{ width: '100%', padding: '10px 14px', border: '1px solid #2563eb', borderRadius: '8px', background: '#eff6ff', color: '#2563eb', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
+                      ⏰ Inserir ajuste de horário
+                    </button>
+                  )}
                 </div>
                 <Button onClick={() => setPendingView('list')} variant="secondary" style={{ width: '100%' }}>
                   Fechar
@@ -620,6 +798,12 @@ export const TimeTracking = ({
               rows={4}
               style={{ width: '100%', resize: 'vertical' }}
             />
+            {obsModal.hasHoliday && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '12px', fontSize: '0.9rem' }}>
+                <input type="checkbox" checked={obsModal.removeHoliday} onChange={(e) => setObsModal({ ...obsModal, removeHoliday: e.target.checked })} />
+                Desmarcar feriado deste dia (volta a ser pendente de ajuste)
+              </label>
+            )}
             <div style={{ display: 'flex', gap: '10px', marginTop: '16px', justifyContent: 'flex-end' }}>
               <Button onClick={() => setObsModal({ open: false, recordId: null, value: '' })} variant="secondary">Cancelar</Button>
               <Button onClick={handleSaveObs} isLoading={isActionLoading} style={{ backgroundColor: '#2563eb', border: 'none' }}>Salvar</Button>

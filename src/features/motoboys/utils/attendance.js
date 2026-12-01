@@ -3,7 +3,23 @@ export const ATTENDANCE_TOLERANCE_MINUTES = 5
 
 export const FERIADO_SCHEDULE = { entrada: 8 * 60, saida: 20 * 60 }
 
+// Dia de feriado sem escala com ponto registrado: horas contam como o escalado,
+// mas fica pendente até o usuário marcar que houve feriado.
+export const PENDENTE_AJUSTE_FERIADO = 'PENDENTE_AJUSTE_FERIADO'
+// Marcação gravada no campo observacoes de um registro de ponto do dia (sem mudar o tipo_registro).
+export const MARCACAO_FERIADO = '[FERIADO]'
+
 const getDefaultHolidaySchedule = () => FERIADO_SCHEDULE
+
+const isHolidayUnscheduled = (holiday) => holiday?.status === 'CONFIRMADA' && !holiday.works
+
+export const hasHolidayMark = (records = []) => records.some((record) => String(record.observacoes || '').toUpperCase().includes(MARCACAO_FERIADO))
+
+// Texto de observacoes com a marcação FERIADO acrescentada, preservando o texto existente.
+export const buildHolidayMark = (observacoes) => [String(observacoes || '').trim(), MARCACAO_FERIADO].filter(Boolean).join(' ')
+
+// Texto de observacoes sem a marcação FERIADO (reversão). Retorna null se ficar vazio.
+export const removeHolidayMark = (observacoes) => String(observacoes || '').replace(/\[FERIADO\]/gi, '').trim() || null
 
 export const getLocalDateStr = (isoString) => {
   const date = new Date(isoString)
@@ -44,12 +60,10 @@ const parseSchedule = (value) => {
 
 export const getScheduleForDate = (dateString, storedSchedule, holiday) => {
   if (holiday?.status === 'CONFIRMADA') {
+    // Feriado: a drogaria funciona 08:00–20:00. Não usa a escala normal do motoboy
+    // nem horários vindos da integração, que podem não refletir o expediente do feriado.
     if (!holiday.works) return null
-    const manualSchedule = holiday.scheduleFor?.(holiday.motoboyId)
-      || (holiday.horarioInicio && holiday.horarioFim
-        ? { entrada: holiday.horarioInicio, saida: holiday.horarioFim }
-        : null)
-    return manualSchedule || getDefaultHolidaySchedule()
+    return getDefaultHolidaySchedule()
   }
 
   const day = new Date(`${dateString}T00:00:00`).getDay()
@@ -65,9 +79,12 @@ export const getDayStatus = (records, dateString, schedule, holiday) => {
     .map((status) => records.find((record) => record.tipo_registro === status))
     .find(Boolean)
   if (explicitStatus) return explicitStatus.tipo_registro
-  if (holiday?.status === 'CONFIRMADA' && !holiday.works) return 'FOLGA_FERIADO'
   const hasEntry = records.some((record) => record.tipo_registro === 'ENTRADA')
   const hasExit = records.some((record) => record.tipo_registro === 'SAIDA')
+  // Feriado confirmado sem escala e sem ponto: folga (ATESTADO e FÉRIAS já foram tratados acima).
+  if (isHolidayUnscheduled(holiday) && !hasEntry && !hasExit) return 'FOLGA'
+  // Feriado sem escala com ponto: pendente de ajuste até ser marcado como FERIADO.
+  if (isHolidayUnscheduled(holiday) && (hasEntry || hasExit) && !hasHolidayMark(records)) return PENDENTE_AJUSTE_FERIADO
   if (hasEntry !== hasExit) return 'REGISTRO_INCOMPLETO'
   if (hasEntry && hasExit) return null
 
@@ -113,9 +130,35 @@ export const canJustify = ({ motoboyId, date, tipo, records = [], isAdmin = fals
   return { ok: true, reason: null }
 }
 
+// Valida se um dia pode receber a marcação FERIADO (feriado sem escala com ponto). Não grava nada.
+export const canMarkHoliday = ({ motoboyId, date, records = [], holiday }) => {
+  const deny = (reason) => ({ ok: false, reason })
+
+  if (!motoboyId) return deny('Selecione o motoboy.')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || getLocalDateStr(new Date(`${date}T00:00:00`)) !== date) {
+    return deny('Informe uma data válida.')
+  }
+  if (!isHolidayUnscheduled(holiday)) return deny('Esta data não é feriado sem escala.')
+  if (date > getLocalDateStr(new Date())) return deny('Não é possível marcar uma data futura.')
+
+  const dayRecords = records.filter((record) => record.motoboy_id === motoboyId
+    && getLocalDateStr(record.registro_time) === date)
+  const hasPunch = dayRecords.some((record) => record.tipo_registro === 'ENTRADA' || record.tipo_registro === 'SAIDA')
+  if (!hasPunch) return deny('Não há ponto neste dia para marcar como feriado.')
+  if (hasHolidayMark(dayRecords)) return deny('Este dia já está marcado como feriado.')
+  const special = dayRecords.find((record) => SPECIAL_STATUSES.includes(record.tipo_registro))
+  if (special) return deny(`Este dia já possui a situação "${getAttendanceStatusLabel(special.tipo_registro)}".`)
+
+  return { ok: true, reason: null }
+}
+
 export const calculateDay = ({ dateString, records, storedSchedule, holiday }) => {
-  const schedule = getScheduleForDate(dateString, storedSchedule, holiday)
-  const status = getDayStatus(records, dateString, schedule, holiday)
+  const baseSchedule = getScheduleForDate(dateString, storedSchedule, holiday)
+  const status = getDayStatus(records, dateString, baseSchedule, holiday)
+  const hasPunch = records.some((record) => record.tipo_registro === 'ENTRADA' || record.tipo_registro === 'SAIDA')
+  // Feriado sem escala com ponto: horas contam como o escalado (08:00–20:00), sem situação lançada.
+  const holidayWithPunch = isHolidayUnscheduled(holiday) && hasPunch && !SPECIAL_STATUSES.includes(status)
+  const schedule = holidayWithPunch ? getDefaultHolidaySchedule() : baseSchedule
   const entries = records.filter((record) => record.tipo_registro === 'ENTRADA').sort((a, b) => new Date(a.registro_time) - new Date(b.registro_time))
   const exits = records.filter((record) => record.tipo_registro === 'SAIDA').sort((a, b) => new Date(a.registro_time) - new Date(b.registro_time))
   const entry = entries[0] ? new Date(entries[0].registro_time) : null
@@ -124,8 +167,13 @@ export const calculateDay = ({ dateString, records, storedSchedule, holiday }) =
   const realExit = exit ? exit.getHours() * 60 + exit.getMinutes() : null
   const hoursExpected = schedule ? schedule.saida - schedule.entrada : 0
   // A troca é uma anotação explícita, não altera horas trabalhadas nem saldo.
-  const statusAffectsHours = status && status !== 'TROCA_DE_ESCALA'
-  const hoursWorked = realEntry !== null && realExit !== null && !statusAffectsHours ? Math.max(0, realExit - realEntry) : 0
+  const statusAffectsHours = status && status !== 'TROCA_DE_ESCALA' && status !== PENDENTE_AJUSTE_FERIADO
+  // Feriado com motoboy escalado: só conta o expediente do feriado (08:00–20:00).
+  // Batidas fora desse intervalo são cortadas, sem gerar hora extra.
+  const isHolidayShift = holiday?.status === 'CONFIRMADA' && Boolean(schedule)
+  const countedEntry = isHolidayShift && realEntry !== null ? Math.max(realEntry, schedule.entrada) : realEntry
+  const countedExit = isHolidayShift && realExit !== null ? Math.min(realExit, schedule.saida) : realExit
+  const hoursWorked = countedEntry !== null && countedExit !== null && !statusAffectsHours ? Math.max(0, countedExit - countedEntry) : 0
   // Ausências (férias, atestado, folga, folga feriado) não afetam saldo nem
   // horas previstas: exibem apenas a situação visualmente, sem impacto no cálculo.
   const NAO_AFETAM_SALDO = [
@@ -136,7 +184,9 @@ export const calculateDay = ({ dateString, records, storedSchedule, holiday }) =
     'FOLGA',
     'FOLGA_FERIADO'
   ]
-  const balance = NAO_AFETAM_SALDO.includes(status)
+  // Pendente de ajuste de feriado com só entrada ou só saída: saldo nulo, como REGISTRO_INCOMPLETO.
+  const incompleteHolidayPunch = status === PENDENTE_AJUSTE_FERIADO && (realEntry === null) !== (realExit === null)
+  const balance = NAO_AFETAM_SALDO.includes(status) || incompleteHolidayPunch
     ? null
     : hoursWorked - hoursExpected
 
@@ -164,6 +214,7 @@ export const getAttendanceStatusLabel = (status) => ({
   FOLGA_FERIADO: 'FOLGA FERIADO',
   FALTA: 'FALTA',
   PENDENTE_CONFERENCIA: 'PENDENTE DE CONFERÊNCIA',
+  PENDENTE_AJUSTE_FERIADO: 'PENDENTE DE AJUSTE (FERIADO)',
   REGISTRO_INCOMPLETO: 'REGISTRO INCOMPLETO',
   SEM_ESCALA: 'SEM ESCALA'
 }[status] || status || 'OK')

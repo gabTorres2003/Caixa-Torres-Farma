@@ -6,6 +6,7 @@ import { SupabaseMotoboyRepository } from '../../../infrastructure/supabase/repo
 import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
 import { generateMotoboyPdf, generateSaldoHorasPdf } from '../../../core/utils/pdfGenerator'
 import { calculateDay, formatMinutesClock, getAttendanceStatusLabel, getLocalDateStr } from '../utils/attendance'
+import { showSuccessDialog } from './MessageDialog'
 
 export const MotoboyReports = ({ user, motoboys }) => {
   const [selectedMotoboy, setSelectedMotoboy] = useState('')
@@ -349,9 +350,9 @@ export const MotoboyReports = ({ user, motoboys }) => {
     return conteudoPDF
   }
 
-  const handleSaldoHoras = () => {
+  const handleSaldoHoras = async () => {
     if (!reportData?.motoboy) {
-      alert('Carregue a folha de ponto antes de visualizar o saldo.')
+      await showSuccessDialog('Carregue a folha de ponto antes de visualizar o saldo.', { title: 'Atenção' })
       return
     }
     setPreviewSaldoHtml(gerarConteudoHtml(true))
@@ -364,15 +365,15 @@ export const MotoboyReports = ({ user, motoboys }) => {
     try {
       await generateSaldoHorasPdf({ motoboyNome: reportData.motoboy.nome, ...montarFolha() })
     } catch (err) {
-      alert('Erro ao gerar PDF: ' + err.message)
+      await showSuccessDialog('Erro ao gerar PDF: ' + err.message, { title: 'Erro' })
     } finally {
       setIsExportingPdf(false)
     }
   }
 
-  const handleOpenPreview = () => {
+  const handleOpenPreview = async () => {
     if (!reportData?.motoboy) {
-      alert('Carregue a folha de ponto antes de visualizar a prévia.')
+      await showSuccessDialog('Carregue a folha de ponto antes de visualizar a prévia.', { title: 'Atenção' })
       return
     }
     setPreviewHtml(gerarConteudoHtml(false))
@@ -385,7 +386,7 @@ export const MotoboyReports = ({ user, motoboys }) => {
     try {
       await generateMotoboyPdf(reportData)
     } catch (err) {
-      alert('Erro ao gerar PDF: ' + err.message)
+      await showSuccessDialog('Erro ao gerar PDF: ' + err.message, { title: 'Erro' })
     } finally {
       setIsExportingPdf(false)
     }

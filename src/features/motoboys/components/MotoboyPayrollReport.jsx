@@ -5,6 +5,7 @@ import { FileText, CalendarRange } from 'lucide-react'
 import { SupabaseMotoboyRepository } from '../../../infrastructure/supabase/repositories/SupabaseMotoboyRepository'
 import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
 import { calculateDay, formatMinutes as formatHours, formatMinutesClock, getAttendanceStatusLabel, getLocalDateStr } from '../utils/attendance'
+import { showSuccessDialog } from './MessageDialog'
 
 const PERIOD_OPTIONS = [
   { value: 'SEMANAL', label: 'Semanal' },
@@ -201,7 +202,7 @@ export const MotoboyPayrollReport = ({ user, motoboys }) => {
           diferencaSaida: totalDiferencaSaida,
         })
       } catch (error) {
-        alert('Erro ao carregar relatório: ' + error.message)
+        await showSuccessDialog('Erro ao carregar relatório: ' + error.message, { title: 'Erro' })
       } finally {
         setIsLoading(false)
       }

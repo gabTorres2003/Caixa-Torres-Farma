@@ -6,6 +6,7 @@ import { SupabaseMotoboyRepository } from '../../../infrastructure/supabase/repo
 import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
 import { generateGeneralReportPdf } from '../../../core/utils/pdfGenerator'
 import { calculateDay, getAttendanceStatusLabel, getLocalDateStr as getAttendanceDate } from '../utils/attendance'
+import { showSuccessDialog } from './MessageDialog'
 
 const getLocalDateStr = (isoString) => {
   const d = new Date(isoString)
@@ -168,7 +169,7 @@ export const MotoboyGeneralReport = ({ user, motoboys }) => {
 
         setSummaryByMotoboy(summaries)
       } catch (err) {
-        alert('Erro ao carregar relatorio geral: ' + err.message)
+        await showSuccessDialog('Erro ao carregar relatorio geral: ' + err.message, { title: 'Erro' })
       } finally {
         setIsLoading(false)
       }
@@ -191,7 +192,7 @@ export const MotoboyGeneralReport = ({ user, motoboys }) => {
     try {
       await generateGeneralReportPdf({ motoboys, month: selectedMonth, summaryByMotoboy })
     } catch (err) {
-      alert('Erro ao gerar PDF: ' + err.message)
+      await showSuccessDialog('Erro ao gerar PDF: ' + err.message, { title: 'Erro' })
     } finally {
       setIsExportingPdf(false)
     }

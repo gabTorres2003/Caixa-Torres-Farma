@@ -5,6 +5,7 @@ import { Button } from '../../../shared/components/buttons/Button'
 import { Modal } from '../../../shared/components/modals/Modal'
 import { FormInput } from '../../../shared/components/forms/FormInput'
 import { Map, Plus, PlayCircle, CheckCircle, Trash2, Calendar, Info } from 'lucide-react'
+import { showSuccessDialog } from './MessageDialog'
 
 export const RouteManager = ({ motoboys, routes, cadastrarRota, atualizarStatusRota, excluirRota, isActionLoading, dataFiltro, setDataFiltro }) => {
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -12,7 +13,10 @@ export const RouteManager = ({ motoboys, routes, cadastrarRota, atualizarStatusR
 
   const handleSaveRoute = async (e) => {
     e.preventDefault()
-    if (!newRoute.motoboy_id) return alert("Selecione um motoboy.")
+    if (!newRoute.motoboy_id) {
+      await showSuccessDialog('Selecione um motoboy.', { title: 'Atenção' })
+      return
+    }
     
     // No futuro, as entregas virão da importação do DNA. Hoje passamos um array vazio [].
     const success = await cadastrarRota(newRoute.motoboy_id, Number(newRoute.time), Number(newRoute.distance), [])
