@@ -1,6 +1,11 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { SupabaseMotoboyRepository } from '../../infrastructure/supabase/repositories/SupabaseMotoboyRepository'
 import { showSuccessDialog, showConfirmDialog } from '../../features/motoboys/components/MessageDialog'
+import {
+  FERIADO_OPCAO, canMarkHoliday, canUnmarkHoliday, buildHolidayDecisionUpdates, prepararFeriado, getPendenciasFeriado, getLocalDateStr
+} from '../../features/motoboys/utils/attendance'
+
+const FERIADO_OPCAO_LABEL = { FERIADO: 'FERIADO', EXTRA: 'EXTRA', HORA_NORMAL: 'HORA NORMAL' }
 
 // Intervalo do mês da data filtrada; null quando a data está vazia ou incompleta.
 const getMonthRange = (dateString) => {
@@ -288,6 +293,59 @@ export const useMotoboys = (user, dataFiltro) => {
     }
   }
 
+  // === FERIADO (ESCOLHA DO ADMIN NO DIA) ===
+  // Grava a escolha (FERIADO, EXTRA ou HORA_NORMAL) como token em observacoes; não altera tipo_registro.
+  const aplicarEscolhaFeriado = async ({ motoboyId, date, opcao, mensagem }) => {
+    const dayRecords = timeRecords.filter((record) => record.motoboy_id === motoboyId
+      && getLocalDateStr(record.registro_time) === date)
+    const updates = buildHolidayDecisionUpdates(dayRecords, opcao)
+    setIsActionLoading(true)
+    try {
+      for (const update of updates) {
+        await SupabaseMotoboyRepository.updateTimeRecord(update.id, { observacoes: update.observacoes })
+      }
+      await refreshTimeRecords()
+      await showSuccessDialog(mensagem)
+      return true
+    } catch (err) {
+      await refreshTimeRecords()
+      await showSuccessDialog('Erro ao salvar a escolha de feriado: ' + err.message, { title: 'Erro' })
+      return false
+    } finally {
+      setIsActionLoading(false)
+    }
+  }
+
+  // holiday: item de feriado do Balcão (com works como função, ou já preparado com works booleano).
+  const marcarFeriado = async ({ motoboyId, date, opcao = FERIADO_OPCAO.FERIADO, holiday }) => {
+    if (!isAdmin) {
+      await showSuccessDialog('Somente ADMIN pode marcar feriado.', { title: 'Atenção' })
+      return false
+    }
+    const check = canMarkHoliday({ motoboyId, date, records: timeRecords, holiday: prepararFeriado(holiday, motoboyId), opcao })
+    if (!check.ok) {
+      await showSuccessDialog(check.reason, { title: 'Atenção' })
+      return false
+    }
+    return aplicarEscolhaFeriado({ motoboyId, date, opcao, mensagem: `Feriado marcado como ${FERIADO_OPCAO_LABEL[opcao]}.` })
+  }
+
+  const desmarcarFeriado = async ({ motoboyId, date }) => {
+    if (!isAdmin) {
+      await showSuccessDialog('Somente ADMIN pode alterar a marcação de feriado.', { title: 'Atenção' })
+      return false
+    }
+    const check = canUnmarkHoliday({ motoboyId, date, records: timeRecords })
+    if (!check.ok) {
+      await showSuccessDialog(check.reason, { title: 'Atenção' })
+      return false
+    }
+    return aplicarEscolhaFeriado({ motoboyId, date, opcao: null, mensagem: 'Marcação de feriado removida.' })
+  }
+
+  // Pendências de feriado (PENDENTE_AJUSTE_FERIADO) por motoboy. feriados: lista do Balcão do período.
+  const listarPendenciasFeriado = ({ dates, feriados }) => getPendenciasFeriado({ motoboys, records: timeRecords, feriados, dates })
+
   // === GESTÃO DE ROTAS ===
   const cadastrarRota = async (motoboyId, estimatedTime, distanceKm, deliveries) => {
     setIsActionLoading(true)
@@ -342,6 +400,7 @@ export const useMotoboys = (user, dataFiltro) => {
   return {
     motoboys, timeRecords, routes, isPageLoading, isActionLoading, isRefreshing, refreshTimeRecords,
     carregarDados, registrarPonto, registrarHorarioManual, registrarAusencia, excluirPonto, cadastrarRota, atualizarStatusRota, excluirRota,
-    salvarMotoboy, excluirMotoboy, salvarObservacao, registrarTrocaTurno, registrarAusenciaMulti
+    salvarMotoboy, excluirMotoboy, salvarObservacao, registrarTrocaTurno, registrarAusenciaMulti,
+    marcarFeriado, desmarcarFeriado, listarPendenciasFeriado
   }
 }

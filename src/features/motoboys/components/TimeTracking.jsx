@@ -3,7 +3,7 @@ import { Card } from '../../../shared/components/cards/Card'
 import { Table } from '../../../shared/components/tables/Table'
 import { Button } from '../../../shared/components/buttons/Button'
 import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
-import { calculateDay, getLocalDateStr, canJustify, canMarkHoliday, buildHolidayMark, removeHolidayMark, hasHolidayMark, PENDENTE_AJUSTE_FERIADO, getPendenciasDoPeriodo, getMonthDates, listarDatas } from '../utils/attendance'
+import { calculateDay, getLocalDateStr, canJustify, getHolidayOptions, getHolidayDecision, buildHolidayMark, removeHolidayMark, hasHolidayMark, prepararFeriado, PENDENTE_AJUSTE_FERIADO, getPendenciasDoPeriodo, getMonthDates, listarDatas } from '../utils/attendance'
 import { ErrorDialog } from './ErrorDialog'
 import { DateFilterInput } from './DateFilterInput'
 import { useGradeRecords } from '../hooks/useGradeRecords'
@@ -59,6 +59,8 @@ const getMonthStartStr = () => {
   return new Date(d.getTime() - tzOffset).toISOString().split('T')[0]
 }
 
+const FERIADO_OPCAO_LABEL = { FERIADO: 'FERIADO', EXTRA: 'EXTRA', HORA_NORMAL: 'HORA NORMAL' }
+
 const rotuloPendencia = (status) => {
   if (status === 'REGISTRO_INCOMPLETO') return 'registro incompleto'
   if (status === PENDENTE_AJUSTE_FERIADO) return 'feriado, pendente de ajuste'
@@ -77,6 +79,8 @@ export const TimeTracking = ({
   isActionLoading,
   dataFiltro,
   setDataFiltro,
+  marcarFeriado,
+  desmarcarFeriado,
   userRole,
   storeId
 }) => {
@@ -224,18 +228,58 @@ export const TimeTracking = ({
   }
 
   const handleOpenObs = (row) => {
-    setObsModal({ open: true, recordId: row.id, value: row.observacoes || '', hasHoliday: hasHolidayMark([row]), removeHoliday: false })
+    const dia = getLocalDateStr(row.registro_time)
+    const diaRecords = timeRecords.filter((r) => r.motoboy_id === row.motoboy_id && getLocalDateStr(r.registro_time) === dia)
+    setObsModal({
+      open: true,
+      recordId: row.id,
+      value: row.observacoes || '',
+      original: row.observacoes || '',
+      motoboyId: row.motoboy_id,
+      date: dia,
+      // Escolha do dia (pode estar em outra batida) e token próprio desta batida.
+      dayOpcao: getHolidayDecision(diaRecords),
+      rowOpcao: getHolidayDecision([row]),
+      removeHoliday: false
+    })
   }
 
   const handleSaveObs = async () => {
-    // A marcação FERIADO só sai pelo checkbox; editar o texto não pode apagá-la sem querer.
-    let texto = obsModal.value
-    if (obsModal.hasHoliday) {
-      if (obsModal.removeHoliday) texto = removeHolidayMark(texto) ?? ''
-      else if (!hasHolidayMark([{ observacoes: texto }])) texto = buildHolidayMark(texto)
+    // O token de feriado nunca é editado pelo texto: a escolha sai só pelo checkbox (desmarcarFeriado).
+    const { recordId, motoboyId, date, dayOpcao, rowOpcao, value, original, removeHoliday } = obsModal
+    const semTokenDeFeriado = (texto) => removeHolidayMark(texto) ?? ''
+    if (dayOpcao && removeHoliday) {
+      const ok = await desmarcarFeriado({ motoboyId, date })
+      if (!ok) return
+      // Texto editado no campo é gravado depois, sem token (o token já saiu com a desmarcação).
+      if (semTokenDeFeriado(value) !== semTokenDeFeriado(original)) {
+        const salvo = await salvarObservacao(recordId, semTokenDeFeriado(value))
+        if (!salvo) return
+      }
+      setObsModal({ open: false, recordId: null, value: '' })
+      return
     }
-    const ok = await salvarObservacao(obsModal.recordId, texto)
-    if (ok) setObsModal({ open: false, recordId: null, value: '', hasHoliday: false, removeHoliday: false })
+    let texto = value
+    if (rowOpcao) texto = buildHolidayMark(value, rowOpcao)
+    else if (hasHolidayMark([{ observacoes: value }])) texto = semTokenDeFeriado(value)
+    const ok = await salvarObservacao(recordId, texto)
+    if (ok) setObsModal({ open: false, recordId: null, value: '' })
+  }
+
+  // Feriado: a escolha (FERIADO, EXTRA ou HORA NORMAL) vai pelo hook (marcarFeriado); só ADMIN.
+  const pendingHolidayRaw = pendingMotoboy && pendingDate ? feriados.find((item) => item.data === pendingDate) : null
+  const pendingDayRecords = pendingMotoboy
+    ? timeRecords.filter((r) => r.motoboy_id === pendingMotoboy.id && getLocalDateStr(r.registro_time) === pendingDate)
+    : []
+  // O mês do dia precisa estar carregado (timeRecords e feriados são do mês do filtro).
+  const pendingDiaCarregado = Boolean(pendingDate) && pendingDate.slice(0, 7) === dataFiltro.slice(0, 7)
+  const pendingOpcoesFeriado = pendingMotoboy && pendingStatus === PENDENTE_AJUSTE_FERIADO && pendingDiaCarregado && pendingHolidayRaw
+    ? getHolidayOptions({ records: pendingDayRecords, holiday: prepararFeriado(pendingHolidayRaw, pendingMotoboy.id) })
+    : []
+
+  const handleEscolherFeriado = async (opcao) => {
+    const ok = await marcarFeriado({ motoboyId: pendingMotoboy.id, date: pendingDate, opcao, holiday: pendingHolidayRaw })
+    if (ok) setPendingView('list')
   }
 
   const toggleMotoboySelection = (motoboyId) => {
@@ -328,25 +372,6 @@ export const TimeTracking = ({
     })
     if (!ok) return
     setJustificativaTipo('FOLGA')
-    setPendingView('list')
-  }
-
-  const handleMarkHoliday = async () => {
-    // Validação de apoio à tela (attendance.js); a gravação usa salvarObservacao, como as demais marcações.
-    const holiday = feriados.find((item) => item.data === pendingDate)
-    const holidayForMotoboy = holiday
-      ? { ...holiday, motoboyId: pendingMotoboy.id, works: holiday.works(pendingMotoboy.id) }
-      : null
-    const check = canMarkHoliday({ motoboyId: pendingMotoboy.id, date: pendingDate, records: timeRecords, holiday: holidayForMotoboy })
-    if (!check.ok) return showError(check.reason, 'Marcação não permitida')
-    const primeiroPonto = timeRecords
-      .filter((r) => r.motoboy_id === pendingMotoboy.id
-        && getLocalDateStr(r.registro_time) === pendingDate
-        && (r.tipo_registro === 'ENTRADA' || r.tipo_registro === 'SAIDA'))
-      .sort(porData)[0]
-    if (!primeiroPonto) return showError('Não há ponto neste dia para marcar como feriado.')
-    const ok = await salvarObservacao(primeiroPonto.id, buildHolidayMark(primeiroPonto.observacoes))
-    if (!ok) return
     setPendingView('list')
   }
 
@@ -683,19 +708,38 @@ export const TimeTracking = ({
                   </div>
                 </div>
                 {pendingStatus === PENDENTE_AJUSTE_FERIADO && (
-                  <p style={{ marginBottom: '12px', fontSize: '0.85rem', color: '#92400e' }}>
-                    Feriado sem escala: as horas já contam como escalado (08:00–20:00). Marcar o feriado encerra a pendência.
-                  </p>
+                  <div role="group" aria-label="Ajuste de feriado" style={{ marginBottom: '16px', padding: '10px 14px', border: '1px solid #fcd34d', borderRadius: '8px', background: '#fffbeb' }}>
+                    <p style={{ margin: '0 0 10px', fontSize: '0.85rem', color: '#92400e' }}>
+                      Feriado com ponto: as horas contam no horário do feriado (08:00–20:00, 12 h).
+                    </p>
+                    {!isAdmin && <p style={{ margin: 0, fontSize: '0.85rem', color: '#92400e' }}>Aguardando ajuste de um ADMIN.</p>}
+                    {isAdmin && !pendingDiaCarregado && (
+                      <p style={{ margin: 0, fontSize: '0.85rem', color: '#92400e' }}>Para marcar este dia, mude o filtro para o mês dele em "Por dia".</p>
+                    )}
+                    {isAdmin && pendingDiaCarregado && pendingOpcoesFeriado.length === 0 && (
+                      <p style={{ margin: 0, fontSize: '0.85rem', color: '#92400e' }}>Não há opção de feriado para este dia.</p>
+                    )}
+                    {isAdmin && pendingOpcoesFeriado.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                        {pendingOpcoesFeriado.map((opcao) => (
+                          <button
+                            key={opcao}
+                            type="button"
+                            onClick={() => handleEscolherFeriado(opcao)}
+                            disabled={isActionLoading}
+                            style={{ padding: '8px 12px', border: '1px solid #16a34a', borderRadius: '8px', background: '#f0fdf4', color: '#166534', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold' }}
+                          >
+                            {FERIADO_OPCAO_LABEL[opcao]}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
                   <button onClick={() => setPendingView('justify')} style={{ width: '100%', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#fff', color: '#475569', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
                     📝 Justificar
                   </button>
-                  {isAdmin && pendingStatus === PENDENTE_AJUSTE_FERIADO && (
-                    <button onClick={handleMarkHoliday} disabled={isActionLoading} style={{ width: '100%', padding: '10px 14px', border: '1px solid #16a34a', borderRadius: '8px', background: '#f0fdf4', color: '#166534', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
-                      🎉 Marcar que houve feriado
-                    </button>
-                  )}
                   {pendingMissingTypes.length > 0 && (
                     <button onClick={() => setPendingView('adjustTimes')} style={{ width: '100%', padding: '10px 14px', border: '1px solid #2563eb', borderRadius: '8px', background: '#eff6ff', color: '#2563eb', cursor: 'pointer', fontSize: '0.9rem', textAlign: 'left' }}>
                       ⏰ Inserir ajuste de horário
@@ -789,11 +833,18 @@ export const TimeTracking = ({
               rows={4}
               style={{ width: '100%', resize: 'vertical' }}
             />
-            {obsModal.hasHoliday && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '12px', fontSize: '0.9rem' }}>
-                <input type="checkbox" checked={obsModal.removeHoliday} onChange={(e) => setObsModal({ ...obsModal, removeHoliday: e.target.checked })} />
-                Desmarcar feriado deste dia (volta a ser pendente de ajuste)
-              </label>
+            {obsModal.dayOpcao && (
+              <>
+                <p style={{ margin: '12px 0 0', fontSize: '0.85rem', color: '#475569' }}>
+                  Feriado marcado neste dia: {FERIADO_OPCAO_LABEL[obsModal.dayOpcao]}.
+                </p>
+                {isAdmin && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px', fontSize: '0.9rem' }}>
+                    <input type="checkbox" checked={obsModal.removeHoliday} onChange={(e) => setObsModal({ ...obsModal, removeHoliday: e.target.checked })} />
+                    Desmarcar feriado deste dia (volta a ser pendente de ajuste)
+                  </label>
+                )}
+              </>
             )}
             <div style={{ display: 'flex', gap: '10px', marginTop: '16px', justifyContent: 'flex-end' }}>
               <Button onClick={() => setObsModal({ open: false, recordId: null, value: '' })} variant="secondary">Cancelar</Button>
