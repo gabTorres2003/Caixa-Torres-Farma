@@ -3,9 +3,11 @@ import { Card } from '../../../shared/components/cards/Card'
 import { Table } from '../../../shared/components/tables/Table'
 import { Button } from '../../../shared/components/buttons/Button'
 import { BalcaoHolidayRepository } from '../../../infrastructure/supabase/repositories/BalcaoHolidayRepository'
-import { calculateDay, getLocalDateStr, canJustify, canMarkHoliday, buildHolidayMark, removeHolidayMark, hasHolidayMark, PENDENTE_AJUSTE_FERIADO } from '../utils/attendance'
+import { calculateDay, getLocalDateStr, canJustify, canMarkHoliday, buildHolidayMark, removeHolidayMark, hasHolidayMark, PENDENTE_AJUSTE_FERIADO, getPendenciasDoPeriodo, getMonthDates, listarDatas } from '../utils/attendance'
 import { ErrorDialog } from './ErrorDialog'
 import { DateFilterInput } from './DateFilterInput'
+import { useGradeRecords } from '../hooks/useGradeRecords'
+import { PERIODOS_GRADE, intervaloDoPeriodo } from '../utils/gradePeriodo'
 import { Clock, Calendar, Trash2, ArrowRightCircle, ArrowLeftCircle, MessageSquare, ArrowLeftRight, CheckSquare } from 'lucide-react'
 
 const toLocalInputValue = (date) => {
@@ -75,7 +77,8 @@ export const TimeTracking = ({
   isActionLoading,
   dataFiltro,
   setDataFiltro,
-  userRole
+  userRole,
+  storeId
 }) => {
   const isAdmin = userRole === 'ADMIN'
   const [selectedMotoboy, setSelectedMotoboy] = useState('')
@@ -107,8 +110,11 @@ export const TimeTracking = ({
   const [motoboyFiltro, setMotoboyFiltro] = useState('todos')
   const [ordenacao, setOrdenacao] = useState('data-desc')
   const [modoVisao, setModoVisao] = useState('dia')
-  const [gradeInicio, setGradeInicio] = useState(() => `${dataFiltro.slice(0, 7)}-01`)
-  const [gradeFim, setGradeFim] = useState(dataFiltro)
+  const [gradePeriodo, setGradePeriodo] = useState('mes')
+  const [gradePersonalizado, setGradePersonalizado] = useState(() => intervaloDoPeriodo('mes', dataFiltro))
+  const gradeIntervalo = gradePeriodo === 'personalizado' ? gradePersonalizado : intervaloDoPeriodo(gradePeriodo, dataFiltro)
+  const gradeInicio = gradeIntervalo.inicio
+  const gradeFim = gradeIntervalo.fim
   const [feriados, setFeriados] = useState([])
   const [feriadosErro, setFeriadosErro] = useState(false)
   const [errorDialog, setErrorDialog] = useState(null)
@@ -238,31 +244,7 @@ export const TimeTracking = ({
     )
   }
 
-  const pendenciesByMotoboy = motoboys.map((motoboy) => {
-    const byDate = {}
-    timeRecords.filter((record) => record.motoboy_id === motoboy.id).forEach((record) => {
-      const d = getLocalDateStr(record.registro_time)
-      if (!byDate[d]) byDate[d] = []
-      byDate[d].push(record)
-    })
-    const pendencias = Object.entries(byDate).map(([dateString, records]) => {
-      // Mesma regra do espelho: feriado passado ao calculateDay e o status vem dele.
-      const holiday = feriados.find((item) => item.data === dateString)
-      const holidayForMotoboy = holiday
-        ? { ...holiday, motoboyId: motoboy.id, works: holiday.works(motoboy.id) }
-        : null
-      const day = calculateDay({ dateString, records, storedSchedule: motoboy.horario_trabalho, holiday: holidayForMotoboy })
-      const hasEntry = records.some((record) => record.tipo_registro === 'ENTRADA')
-      const hasExit = records.some((record) => record.tipo_registro === 'SAIDA')
-      const status = day.status
-      let missing = []
-      if (status === 'PENDENTE_CONFERENCIA') missing = ['ENTRADA', 'SAIDA']
-      else if (status === 'REGISTRO_INCOMPLETO') missing = hasEntry ? ['SAIDA'] : ['ENTRADA']
-      else if (status === PENDENTE_AJUSTE_FERIADO) missing = hasEntry && hasExit ? [] : [hasEntry ? 'SAIDA' : 'ENTRADA']
-      return { dateString, status, missing }
-    }).filter(Boolean).filter((p) => p.status === 'PENDENTE_CONFERENCIA' || p.status === 'REGISTRO_INCOMPLETO' || p.status === PENDENTE_AJUSTE_FERIADO)
-    return { id: motoboy.id, nome: motoboy.nome, pendencias }
-  }).filter((m) => m.pendencias.length > 0)
+  const pendenciesByMotoboy = getPendenciasDoPeriodo({ motoboys, records: timeRecords, feriados, dates: getMonthDates(dataFiltro) })
 
   // Registros da tabela: data, tipo e motoboy escolhidos, na ordem selecionada.
   // O timeRecords completo segue servindo ao painel de pendências (todos os dias do mês).
@@ -277,31 +259,34 @@ export const TimeTracking = ({
     return porData(b, a)
   })
 
-  // Grade A–B: usa o mesmo timeRecords (mês carregado) e as mesmas pendências do painel,
-  // filtrados pelo intervalo. Não consulta o banco.
-  const gradeMes = dataFiltro.slice(0, 7)
+  // Grade: carrega o próprio intervalo (hook), sem depender do mês da página.
+  // Recarrega quando timeRecords muda, para refletir ações feitas na tela.
   const gradeDatasValidas = Boolean(gradeInicio && gradeFim) && gradeInicio <= gradeFim
-  const gradeNoMesCarregado = gradeInicio.startsWith(gradeMes) && gradeFim.startsWith(gradeMes)
-  const gradeAtiva = gradeDatasValidas && gradeNoMesCarregado
+  const gradeAtiva = gradeDatasValidas
+  const {
+    records: gradeCarregados,
+    feriados: gradeFeriados,
+    isLoading: gradeCarregando,
+    error: gradeErro,
+  } = useGradeRecords(modoVisao === 'grade' ? storeId : null, gradeInicio, gradeFim, timeRecords)
   const dentroDoPeriodo = (dateString) => dateString >= gradeInicio && dateString <= gradeFim
   const gradeRegistros = gradeAtiva
-    ? timeRecords.filter((r) => dentroDoPeriodo(getLocalDateStr(r.registro_time))).sort(porData)
+    ? gradeCarregados.filter((r) => dentroDoPeriodo(getLocalDateStr(r.registro_time))).sort(porData)
     : []
   const gradePendencias = gradeAtiva
-    ? pendenciesByMotoboy
+    ? getPendenciasDoPeriodo({ motoboys, records: gradeCarregados, feriados: gradeFeriados, dates: listarDatas(gradeInicio, gradeFim) })
       .map(({ id, nome, pendencias }) => ({
         id,
         nome,
-        pendencias: pendencias
-          .filter((p) => dentroDoPeriodo(p.dateString))
-          .sort((a, b) => a.dateString.localeCompare(b.dateString))
+        pendencias: [...pendencias].sort((a, b) => a.dateString.localeCompare(b.dateString))
       }))
-      .filter((m) => m.pendencias.length > 0)
     : []
   const totalGradePendencias = gradePendencias.reduce((soma, m) => soma + m.pendencias.length, 0)
-  const formatMesBR = (yyyyMm) => {
-    const [y, m] = yyyyMm.split('-')
-    return `${m}/${y}`
+
+  const selecionarPeriodoGrade = (chave) => {
+    // Ao passar para Personalizado, parte do intervalo atual para o usuário ajustar.
+    if (chave === 'personalizado' && gradePeriodo !== 'personalizado') setGradePersonalizado(gradeIntervalo)
+    setGradePeriodo(chave)
   }
 
   const gradeColumns = [
@@ -574,28 +559,34 @@ export const TimeTracking = ({
         </>)}
 
         {modoVisao === 'grade' && (<>
+          <div className="mtb-chips" role="group" aria-label="Período da grade">
+            {PERIODOS_GRADE.map(({ key, label }) => (
+              <button key={key} type="button" className="mtb-chip" aria-pressed={gradePeriodo === key} onClick={() => selecionarPeriodoGrade(key)}>{label}</button>
+            ))}
+          </div>
           <div className="mtb-toolbar">
             <label className="mtb-field">
               <span>De (dia A)</span>
-              <input type="date" className="input-field" value={gradeInicio} onChange={(e) => setGradeInicio(e.target.value)} />
+              <input type="date" className="input-field" value={gradeInicio} disabled={gradePeriodo !== 'personalizado'} onChange={(e) => setGradePersonalizado({ ...gradePersonalizado, inicio: e.target.value })} />
             </label>
             <label className="mtb-field">
               <span>Até (dia B)</span>
-              <input type="date" className="input-field" value={gradeFim} onChange={(e) => setGradeFim(e.target.value)} />
+              <input type="date" className="input-field" value={gradeFim} disabled={gradePeriodo !== 'personalizado'} onChange={(e) => setGradePersonalizado({ ...gradePersonalizado, fim: e.target.value })} />
             </label>
           </div>
 
           {!gradeDatasValidas && (
             <p className="mtb-aviso" role="status">Informe as duas datas. A data inicial não pode ser depois da final.</p>
           )}
-          {gradeDatasValidas && !gradeNoMesCarregado && (
-            <p className="mtb-aviso" role="status">
-              A grade usa os dados do mês {formatMesBR(gradeMes)} carregados na tela. Escolha datas desse mês; para ver outro mês, use a visão "Por dia" e selecione uma data dele.
-            </p>
+          {gradeErro && (
+            <p className="mtb-aviso" role="status">Não foi possível carregar os registros do período. Tente novamente.</p>
           )}
 
           {gradeAtiva && (
             <>
+              {gradeCarregando && (
+                <p className="mtb-count" role="status" aria-live="polite">Carregando registros do período...</p>
+              )}
               <div className="mtb-grade-pendencias" role="region" aria-label="Ajustes pendentes do período">
                 <strong>Ajustes pendentes no período: {totalGradePendencias}</strong>
                 {gradePendencias.length === 0 && (

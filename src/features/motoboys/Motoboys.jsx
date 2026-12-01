@@ -171,7 +171,7 @@ export const Motoboys = () => {
         <div className="mtb-refresh" role="status"><Loader2 className="animate-spin" size={16} /> Atualizando registros…</div>
       )}
 
-      {activeTab === 'PONTO' && <TimeTracking {...hookData} userRole={user?.role} dataFiltro={dataFiltro} setDataFiltro={setDataFiltro} />}
+      {activeTab === 'PONTO' && <TimeTracking {...hookData} userRole={user?.role} storeId={user?.store_id} dataFiltro={dataFiltro} setDataFiltro={setDataFiltro} />}
       {activeTab === 'RELATORIOS' && (
         <div style={{ display: 'grid', gap: '16px' }}>
           <div role="tablist" aria-label="Tipos de relatórios" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

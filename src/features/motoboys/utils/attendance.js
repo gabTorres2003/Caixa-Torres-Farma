@@ -206,6 +206,62 @@ export const calculateDay = ({ dateString, records, storedSchedule, holiday }) =
   }
 }
 
+// Lista as datas YYYY-MM-DD de início a fim (inclusive). Usa UTC para não depender do fuso.
+export const listarDatas = (inicio, fim) => {
+  const dates = []
+  if (!inicio || !fim || inicio > fim) return dates
+  const toIso = (value) => value.toISOString().slice(0, 10)
+  const cursor = new Date(`${inicio}T00:00:00Z`)
+  while (toIso(cursor) <= fim && dates.length < 400) {
+    dates.push(toIso(cursor))
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
+  }
+  return dates
+}
+
+// Datas de um mês a partir de qualquer data YYYY-MM-DD dele.
+export const getMonthDates = (dateString) => {
+  const match = String(dateString || '').match(/^(\d{4})-(\d{2})-\d{2}$/)
+  if (!match) return []
+  const [, year, month] = match
+  const lastDay = new Date(Number(year), Number(month), 0).getDate()
+  return listarDatas(`${year}-${month}-01`, `${year}-${month}-${String(lastDay).padStart(2, '0')}`)
+}
+
+const PENDENCIA_STATUSES = ['PENDENTE_CONFERENCIA', 'REGISTRO_INCOMPLETO', PENDENTE_AJUSTE_FERIADO]
+
+// Pendências por motoboy no período. Vale a mesma regra do calculateDay usada no relatório:
+// considera todas as datas do período (inclusive dias escalados sem nenhum ponto), até hoje.
+export const getPendenciasDoPeriodo = ({ motoboys = [], records = [], feriados = [], dates = [], today = getLocalDateStr(new Date()) }) => motoboys.map((motoboy) => {
+  const byDate = {}
+  records.forEach((record) => {
+    if (record.motoboy_id !== motoboy.id) return
+    const d = getLocalDateStr(record.registro_time)
+    if (!byDate[d]) byDate[d] = []
+    byDate[d].push(record)
+  })
+  const pendencias = dates
+    .filter((dateString) => dateString <= today)
+    .map((dateString) => {
+      const holiday = feriados.find((item) => item.data === dateString)
+      const holidayForMotoboy = holiday
+        ? { ...holiday, motoboyId: motoboy.id, works: holiday.works(motoboy.id) }
+        : null
+      const dayRecords = byDate[dateString] || []
+      const day = calculateDay({ dateString, records: dayRecords, storedSchedule: motoboy.horario_trabalho, holiday: holidayForMotoboy })
+      const status = day.status
+      const hasEntry = dayRecords.some((record) => record.tipo_registro === 'ENTRADA')
+      const hasExit = dayRecords.some((record) => record.tipo_registro === 'SAIDA')
+      let missing = []
+      if (status === 'PENDENTE_CONFERENCIA') missing = ['ENTRADA', 'SAIDA']
+      else if (status === 'REGISTRO_INCOMPLETO') missing = hasEntry ? ['SAIDA'] : ['ENTRADA']
+      else if (status === PENDENTE_AJUSTE_FERIADO) missing = hasEntry && hasExit ? [] : [hasEntry ? 'SAIDA' : 'ENTRADA']
+      return { dateString, status, missing }
+    })
+    .filter((p) => PENDENCIA_STATUSES.includes(p.status))
+  return { id: motoboy.id, nome: motoboy.nome, pendencias }
+}).filter((m) => m.pendencias.length > 0)
+
 export const getAttendanceStatusLabel = (status) => ({
   FERIAS: 'FÉRIAS',
   ATESTADO: 'ATESTADO',
