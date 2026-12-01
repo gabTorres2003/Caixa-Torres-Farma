@@ -33,3 +33,34 @@ Este documento registra as orientações de segurança aplicáveis ao trabalho d
 ## Atualização
 
 Acrescente decisões duradouras de segurança aqui quando forem estabelecidas. Mantenha os contextos funcionais dos projetos como fontes complementares.
+
+## Registro 2026-12-01 — publicação e achados
+
+### Decisões (pedido do usuário)
+
+- `docs/database-analysis/rls.md`: **fora do commit**. A versão nova traz identificador do projeto e detalhes de policies críticas. Não publicar até a Segurança e o usuário revisarem.
+- `.claude/`: **ignorar no git** (decisão do usuário). Verificado: sem padrões de segredo.
+- `docs/database-analysis/2026-12-01_motoboy_time_tracking_registro_time.md`: verificado, sem dados pessoais nem identificadores. Pode entrar no commit.
+
+### Achados
+
+- O repositório `gabTorres2003/Caixa-Torres-Farma` está **público** (verificado via gh).
+- `rls.md` já estava versionado desde o commit `09843cd` (2026-11-25). A versão anterior, com achados de policies, grants e funções, já está no histórico público. Deixar a versão nova de fora não remove a antiga.
+- Riscos reportados pelo Banco de Dados (2026-12-01, somente leitura; não revalidados pela Segurança):
+  1. `admin_update_user` (SECURITY DEFINER) executável por `anon` e `authenticated`, sem checagem do chamador. Altera e-mail e senha de `auth.users`. Crítico.
+  2. `deposits`: UPDATE e DELETE para `public` com `USING true`, incluindo `anon`. Alto.
+  3. `cash_denominations`, `cash_movements` e `shift_closures` sem RLS, com todos os grants para `anon`. Alto.
+  4. `users` com SELECT `true` (cruzado entre usuários). `motoboys` com leitura `anon`. `pending_deliveries` e `pre_closings` com ALL para qualquer autenticado. Médio.
+  5. Role `fdw_balcao` lê `motoboys` (integração com o Balcão por FDW). Confirmar credencial e escopo.
+- Não encontrei `service_role` no frontend. Chave anon no `.env`, fora do git.
+
+### Ações recomendadas (exigem autorização expressa; não executadas)
+
+- Revogar EXECUTE de `admin_update_user` para `anon` e `authenticated`, e validar o chamador dentro da função.
+- Habilitar RLS nas três tabelas sem proteção e restringir `deposits` por `store_id`.
+- Decidir sobre o histórico público: tornar o repositório privado, ou reescrever o histórico para remover `rls.md` (força push; exige autorização explícita).
+
+### Pendências
+
+- Revalidar as policies ao vivo antes de qualquer alteração (somente leitura).
+- Confirmar no Balcão o uso do `fdw_balcao`.

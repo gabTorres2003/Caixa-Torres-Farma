@@ -169,3 +169,19 @@ Uso de indice confirma o padrao: `users_pkey` com 71.807 leituras e `stores_pkey
   kB/0; `motoboy_routes` 16 kB/0; `motoboy_route_deliveries` 16 kB/0. Linhas sao
   estimativas e podem variar entre leituras.
 
+
+## Verificação ao vivo — 2026-12-01 (somente leitura, SQL Editor)
+
+Confirmado no banco real do Caixa (`nulrzmhpmlngtxetneij`):
+
+- **Triggers no schema public:** nenhum.
+- **Objetos:** só as 13 tabelas; sem views, materialized views ou tabelas externas.
+- **Extensões:** plpgsql, pg_stat_statements, uuid-ossp, pgcrypto, supabase_vault.
+- **25 policies, texto real.** Pontos críticos:
+  - `deposits`: `Permitir delete` e `Permitir update` para o role `public` com `USING true` — inclui **anon**: qualquer portador da anon key pode alterar/apagar depósitos (grants já confirmam o privilégio).
+  - `motoboys`: `Permitir leitura dos motoboys` (`anon, authenticated`, `USING true`) anula a policy "só ativos"; mais `ALL true` para autenticados.
+  - **Novo:** role `fdw_balcao` com policy `FDW Balcao pode consultar motoboys` (SELECT `true`). Indica que o Balcão lê `motoboys` do Caixa via foreign data wrapper — acoplamento entre bancos ativo, com credencial de banco dedicada. Confirmar no Balcão (servidor FDW / user mapping).
+  - `pending_deliveries`: `Permitir acesso total ... nas entregas` (`ALL`, `auth.role()='authenticated'`) torna sem efeito as 8 policies por loja/criador (combinação OR).
+  - `pre_closings`: `ALL` para qualquer autenticado.
+  - `users`: `Permitir leitura de usuarios cruzados` (`SELECT true`) anula o filtro próprio-usuário/admin.
+- **FKs sem índice de apoio (20):** todas as FKs de `store_id`, `created_by`, `motoboy_id`, `route_id`, `delivery_id`, `closed_by`, `registered_by` nas tabelas públicas.
