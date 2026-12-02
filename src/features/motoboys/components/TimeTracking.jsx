@@ -113,6 +113,9 @@ export const TimeTracking = ({
   const [tipoFiltro, setTipoFiltro] = useState('todos')
   const [motoboyFiltro, setMotoboyFiltro] = useState('todos')
   const [ordenacao, setOrdenacao] = useState('data-desc')
+  const [ordenacaoGrade, setOrdenacaoGrade] = useState('data-asc')
+  const [motoboyFiltroGrade, setMotoboyFiltroGrade] = useState('todos')
+  const [tipoFiltroGrade, setTipoFiltroGrade] = useState('todos')
   const [modoVisao, setModoVisao] = useState('dia')
   const [gradePeriodo, setGradePeriodo] = useState('mes')
   const [gradePersonalizado, setGradePersonalizado] = useState(() => intervaloDoPeriodo('mes', dataFiltro))
@@ -315,10 +318,23 @@ export const TimeTracking = ({
   } = useGradeRecords(modoVisao === 'grade' ? storeId : null, gradeInicio, gradeFim, timeRecords)
   const dentroDoPeriodo = (dateString) => dateString >= gradeInicio && dateString <= gradeFim
   const gradeRegistros = gradeAtiva
-    ? gradeCarregados.filter((r) => dentroDoPeriodo(getLocalDateStr(r.registro_time))).sort(porData)
+    ? gradeCarregados
+        .filter((r) => dentroDoPeriodo(getLocalDateStr(r.registro_time)))
+        .filter(
+          (r) =>
+            (motoboyFiltroGrade === 'todos' || String(r.motoboy_id) === motoboyFiltroGrade) &&
+            (tipoFiltroGrade === 'todos' || r.tipo_registro === tipoFiltroGrade)
+        )
+        .sort((a, b) => {
+          if (ordenacaoGrade === 'data-asc') return porData(a, b)
+          if (ordenacaoGrade === 'tipo')
+            return getTipoLabel(a.tipo_registro).localeCompare(getTipoLabel(b.tipo_registro)) || porData(a, b)
+          return porData(b, a)
+        })
     : []
   const gradePendencias = gradeAtiva
     ? getPendenciasDoPeriodo({ motoboys, records: gradeCarregados, feriados: gradeFeriados, dates: listarDatas(gradeInicio, gradeFim) })
+      .filter(({ id }) => motoboyFiltroGrade === 'todos' || id === motoboyFiltroGrade)
       .map(({ id, nome, pendencias }) => ({
         id,
         nome,
@@ -597,6 +613,37 @@ export const TimeTracking = ({
             <label className="mtb-field">
               <span>Até (dia B)</span>
               <input type="date" className="input-field" value={gradeFim} disabled={gradePeriodo !== 'personalizado'} onChange={(e) => setGradePersonalizado({ ...gradePersonalizado, fim: e.target.value })} />
+            </label>
+            <label className="mtb-field">
+              <span>Motoboy</span>
+              <select className="input-field" value={motoboyFiltroGrade} onChange={(e) => setMotoboyFiltroGrade(e.target.value)}>
+                <option value="todos">Todos os motoboys</option>
+                {motoboys.map((m) => (
+                  <option key={m.id} value={m.id}>{m.nome}</option>
+                ))}
+              </select>
+            </label>
+            <label className="mtb-field">
+              <span>Tipo</span>
+              <select className="input-field" value={tipoFiltroGrade} onChange={(e) => setTipoFiltroGrade(e.target.value)}>
+                <option value="todos">Todos os tipos</option>
+                <option value="ENTRADA">Entrada</option>
+                <option value="SAIDA">Saída</option>
+                <option value="FOLGA">Folga</option>
+                <option value="FERIAS">Férias</option>
+                <option value="ATESTADO">Atestado</option>
+                <option value="FALTA">Falta</option>
+                <option value="TROCA_DE_ESCALA">Troca de escala</option>
+                <option value="FOLGA_FERIADO">Folga Feriado</option>
+              </select>
+            </label>
+            <label className="mtb-field">
+              <span>Ordenar por</span>
+              <select className="input-field" value={ordenacaoGrade} onChange={(e) => setOrdenacaoGrade(e.target.value)}>
+                <option value="data-asc">Data/hora: mais antiga</option>
+                <option value="data-desc">Data/hora: mais recente</option>
+                <option value="tipo">Tipo</option>
+              </select>
             </label>
           </div>
 

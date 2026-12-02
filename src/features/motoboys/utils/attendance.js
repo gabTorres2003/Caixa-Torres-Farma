@@ -4,8 +4,8 @@ export const ATTENDANCE_TOLERANCE_MINUTES = 5
 export const FERIADO_SCHEDULE = { entrada: 8 * 60, saida: 20 * 60 }
 // Jornada prevista em feriado: 12 h dentro de 08:00–20:00.
 export const FERIADO_PREVISTO_MINUTES = FERIADO_SCHEDULE.saida - FERIADO_SCHEDULE.entrada
-// Excedente sobre 12 h até este limite não gera pendência nem hora extra.
-export const FERIADO_TOLERANCIA_MINUTES = 10
+// Excedente sobre 12 h até este limite não gera pendência nem hora extra. Limite de ajuste: 30 min.
+export const FERIADO_TOLERANCIA_MINUTES = 30
 
 // Dia de feriado com ponto sem escolha do ADMIN (ou com excedente acima da tolerância).
 export const PENDENTE_AJUSTE_FERIADO = 'PENDENTE_AJUSTE_FERIADO'
@@ -102,9 +102,13 @@ const getRealPunches = (records) => {
   const exits = records.filter((record) => record.tipo_registro === 'SAIDA').sort((a, b) => new Date(a.registro_time) - new Date(b.registro_time))
   const entry = entries[0] ? new Date(entries[0].registro_time) : null
   const exit = exits[exits.length - 1] ? new Date(exits[exits.length - 1].registro_time) : null
+  let realEntry = entry ? entry.getHours() * 60 + entry.getMinutes() : null
+  let realExit = exit ? exit.getHours() * 60 + exit.getMinutes() : null
+  // Saída depois da meia-noite (ex.: 04:00) pertence ao dia seguinte; ajusta para comparar com a entrada.
+  if (realEntry !== null && realExit !== null && realExit < realEntry) realExit += 24 * 60
   return {
-    realEntry: entry ? entry.getHours() * 60 + entry.getMinutes() : null,
-    realExit: exit ? exit.getHours() * 60 + exit.getMinutes() : null
+    realEntry,
+    realExit
   }
 }
 
