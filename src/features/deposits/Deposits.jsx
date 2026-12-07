@@ -61,7 +61,9 @@ export const Deposits = () => {
     return qtds;
   }
 
-  const depositosFiltrados = depositsList.filter(d => d.categoria === 'Depósito' || !d.categoria)
+  const depositosFiltrados = depositsList.filter(
+    d => (d.categoria === 'Depósito' || !d.categoria) && !d.cancelled && !d.detalhes_troca?.estornada
+  )
   const totalBrutoDepositos = depositosFiltrados.reduce((acc, curr) => acc + Number(curr.valor), 0)
 
   const trocasRetiradas = depositsList.filter(d => d.categoria === 'Troca Externa' && d.origem === 'Sangria de Depósito')
